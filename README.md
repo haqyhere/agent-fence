@@ -152,6 +152,18 @@ jobs:
         run: agent-fence scan . --format markdown --fail-on high -o report.md
 ```
 
+### Pre-Commit Hook
+
+Add `agent-fence` to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/haqyhere/agent-fence
+    rev: main
+    hooks:
+      - id: agent-fence
+```
+
 ---
 
 ## CLI Reference
