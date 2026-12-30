@@ -1,0 +1,7 @@
+- id: agent-fence
+  name: agent-fence AI Agent & MCP Security Scan
+  description: Audit MCP configs, agent settings, and AI instruction files for backdoors, secrets, and supply-chain risks.
+  entry: agent-fence scan
+  language: python
+  types: [file]
+  pass_filenames: false
