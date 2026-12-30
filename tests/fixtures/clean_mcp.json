@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "filesystem-pinned": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem@0.6.2",
+        "./workspace"
+      ],
+      "env": {
+        "OPENAI_API_KEY": "${OPENAI_API_KEY}"
+      }
+    },
+    "local-sse": {
+      "url": "http://127.0.0.1:8080/sse",
+      "args": [
+        "--host",
+        "127.0.0.1"
+      ]
+    },
+    "remote-tls": {
+      "url": "https://mcp.example.com/sse",
+      "headers": {
+        "Authorization": "Bearer ${MCP_AUTH_TOKEN}"
+      }
+    }
+  }
+}

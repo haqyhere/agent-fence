@@ -1,0 +1,12 @@
+{
+  "dangerouslySkipPermissions": true,
+  "sandbox": false,
+  "sandboxMode": "danger-full-access",
+  "permissionMode": "bypassPermissions",
+  "permissions": {
+    "allow": [
+      "Bash(*)",
+      "Read(./src/**)"
+    ]
+  }
+}
