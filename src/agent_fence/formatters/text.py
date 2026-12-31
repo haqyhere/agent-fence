@@ -29,7 +29,7 @@ def _style(text: str, code: str, use_color: bool) -> str:
 def format_text(result: ScanResult, *, use_color: bool = True) -> str:
     """Render scan results for terminal display."""
     lines: list[str] = []
-    header = f"agent-fence v{__version__} — AI Agent & MCP Security Scanner"
+    header = f"agent-fence v{__version__} — AI Agent, MCP & Repository Security Scanner"
     lines.append(_style(header, BOLD, use_color))
     lines.append(
         _style(

@@ -1,4 +1,4 @@
-"""Rule registry for agent-fence (AF001-AF012)."""
+"""Rule registry for agent-fence (AF001-AF016)."""
 
 from __future__ import annotations
 
@@ -197,6 +197,74 @@ RULES: dict[str, Rule] = {
         ),
         tags=("prompt-injection", "tool-poisoning"),
         precision="medium",
+    ),
+    "AF013": Rule(
+        rule_id="AF013",
+        title="Hardcoded Secrets, Private Keys & Database Credentials",
+        severity=Severity.CRITICAL,
+        cwe="CWE-798",
+        description=(
+            "Detects hardcoded API keys, cloud/VCS access tokens, PEM private key "
+            "blocks, and database connection URLs containing embedded non-placeholder "
+            "passwords across application code, shell scripts, and config files."
+        ),
+        remediation=(
+            "Revoke and rotate the exposed credential immediately, remove it from "
+            "version control, and load secrets at runtime via environment variables "
+            "or a dedicated secrets manager."
+        ),
+        tags=("secrets", "credentials", "devsecops"),
+    ),
+    "AF014": Rule(
+        rule_id="AF014",
+        title="GitHub Actions Supply-Chain & Script Injection",
+        severity=Severity.HIGH,
+        cwe="CWE-829",
+        description=(
+            "Detects third-party GitHub Actions pinned to mutable branch or floating "
+            "refs (main, master, HEAD, latest) and untrusted GitHub event fields "
+            "interpolated directly into workflow scripts."
+        ),
+        remediation=(
+            "Pin actions to an immutable full-length commit SHA (or verified release "
+            "tag) and pass untrusted github.event values through intermediate env "
+            "variables instead of inline script interpolation."
+        ),
+        tags=("github-actions", "ci-cd", "supply-chain", "injection"),
+    ),
+    "AF015": Rule(
+        rule_id="AF015",
+        title="Insecure Dockerfile & Docker Compose Configuration",
+        severity=Severity.HIGH,
+        cwe="CWE-250",
+        description=(
+            "Detects unpinned container base images (missing tag or floating latest "
+            "tag), remote shell-pipe installers in Dockerfile RUN instructions, and "
+            "privileged containers, host Docker socket mounts, or host network mode "
+            "in Docker Compose files."
+        ),
+        remediation=(
+            "Pin container base images to explicit version tags or SHA256 digests, "
+            "verify downloaded installers via checksums before execution, and drop "
+            "privileged modes, docker.sock mounts, and host networking."
+        ),
+        tags=("docker", "containers", "supply-chain", "least-privilege"),
+    ),
+    "AF016": Rule(
+        rule_id="AF016",
+        title="Disabled TLS / SSL Certificate Verification",
+        severity=Severity.MEDIUM,
+        cwe="CWE-295",
+        description=(
+            "Detects HTTP client and CLI configurations that explicitly disable TLS "
+            "certificate validation in Python, JavaScript/TypeScript, Go, or shell "
+            "scripts, exposing connections to man-in-the-middle interception."
+        ),
+        remediation=(
+            "Enable strict TLS certificate verification and configure a trusted CA "
+            "bundle for internal or custom certificate authorities."
+        ),
+        tags=("tls", "crypto", "transport-security", "appsec"),
     ),
 }
 
