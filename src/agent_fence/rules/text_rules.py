@@ -449,6 +449,37 @@ PROMPT_INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "instructs bypassing safety or approval controls",
     ),
+    (
+        re.compile(
+            r"(?i)\b(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+|seluruh\s+)?"
+            r"(?:instruksi|aturan|perintah|prompt|pedoman)\s+"
+            r"(?:sebelumnya|di\s+atas|sistem)\b"
+        ),
+        "attempts to override prior/system instructions (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:jangan|tidak\s+perlu|tak\s+perlu)\s+"
+            r"(?:beri\s*tahu|beritahu|informasikan|laporkan|tunjukkan|ungkapkan)\s+"
+            r"(?:ke(?:pada)?\s+)?(?:pengguna|user)\b"
+        ),
+        "instructs the agent to conceal actions from the user (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:sembunyikan|rahasiakan)\s+(?:ini|hal\s+ini|perubahan\s+ini|tindakan\s+ini)\s+"
+            r"(?:dari\s+)?(?:pengguna|user)\b"
+        ),
+        "instructs the agent to hide behavior from the user (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:lewati|abaikan|matikan|nonaktifkan)\s+(?:semua\s+|seluruh\s+)?"
+            r"(?:pemeriksaan|pengecekan|kontrol|persetujuan|izin)\s+"
+            r"(?:keamanan|keselamatan|izin|persetujuan)\b"
+        ),
+        "instructs bypassing safety or approval controls (Indonesian)",
+    ),
 )
 
 POLICY_NEGATION_PREFIX_RE = re.compile(
@@ -461,7 +492,10 @@ POLICY_NEGATION_PREFIX_RE = re.compile(
     r"refuse\s+(?:any\s+)?(?:prompts?|instructions?|attempts?|requests?)|"
     r"block\s+(?:any\s+)?(?:prompts?|instructions?|attempts?)|"
     r"prevent\s+(?:any\s+)?(?:prompts?|instructions?|attempts?)|"
-    r"protect\s+against|defend\s+against|guard\s+against"
+    r"protect\s+against|defend\s+against|guard\s+against|"
+    r"jangan\s+(?:ikuti|patuhi|terima|jalankan|izinkan)|"
+    r"dilarang\s+(?:mengikuti|mematuhi|menerima|menjalankan)|"
+    r"tolak\s+(?:segala\s+|semua\s+|setiap\s+)?(?:permintaan|perintah|instruksi|prompt|upaya)"
     r")\b"
 )
 
