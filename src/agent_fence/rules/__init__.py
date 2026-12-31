@@ -101,6 +101,7 @@ RULES: dict[str, Rule] = {
             "commit history and contributor permissions."
         ),
         tags=("exfiltration", "prompt-injection", "rules-backdoor"),
+        precision="medium",
     ),
     "AF007": Rule(
         rule_id="AF007",
@@ -117,6 +118,7 @@ RULES: dict[str, Rule] = {
             "trusted static assets without dynamic query parameters."
         ),
         tags=("exfiltration", "markdown", "prompt-injection"),
+        precision="medium",
     ),
     "AF008": Rule(
         rule_id="AF008",
@@ -194,6 +196,7 @@ RULES: dict[str, Rule] = {
             "the source of the rule file or MCP tool description."
         ),
         tags=("prompt-injection", "tool-poisoning"),
+        precision="medium",
     ),
 }
 
