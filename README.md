@@ -1,13 +1,13 @@
 # agent-fence
 
-**Static security scanner for AI coding agent configs, MCP servers, and instruction files — zero dependencies, Python 3.10+ stdlib only.**
+**Static security scanner for AI coding agent configs, MCP servers, CI workflows, Docker, and application code — zero dependencies, Python 3.10+ stdlib only.**
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-purple.svg)](https://sarifweb.azurewebsites.net/)
 
-`agent-fence` scans Model Context Protocol (MCP) manifests (`mcp.json`, `.mcp.json`, `claude_desktop_config.json`, `cline_mcp_settings.json`), agent settings (`settings.json`), and instruction files (`.cursorrules`, `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.mdc`) to catch hidden prompt backdoors, unpinned package runners, leaked keys, and sandbox bypasses before they hit a developer laptop or CI runner.
+`agent-fence` scans Model Context Protocol (MCP) manifests (`mcp.json`, `.mcp.json`, `.claude.json`, `claude_desktop_config.json`, `cline_mcp_settings.json`), agent settings (`settings.json`), instruction files (`.cursorrules`, `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.mdc`), and repository DevSecOps surfaces (`.github/workflows/*.yml`, `Dockerfile`, `docker-compose.yml`, `.env`, and Python/JS/TS/Go/Shell files) before they hit a developer laptop or CI runner.
 
 ---
 
@@ -64,7 +64,7 @@ agent-fence rules
 Excerpt from `PYTHONPATH=src python3 -m agent_fence scan tests/fixtures --no-color`:
 
 ```text
-agent-fence v0.1.1 — AI Agent & MCP Security Scanner
+agent-fence v0.2.0 — AI Agent, MCP & Repository Security Scanner
 Target: tests/fixtures | Files scanned: 5 | Duration: 11.5ms
 
 [CRITICAL] AF002 (CWE-798) Hardcoded Secret or API Key in MCP Configuration
@@ -94,7 +94,7 @@ Summary: 18 finding(s) — critical=8, high=8, medium=2, low=0
 
 ---
 
-## Rules Reference (`AF001`–`AF012`)
+## Rules Reference (`AF001`–`AF016`)
 
 | Rule | Severity | CWE | Scope | What It Catches |
 | :--- | :--- | :--- | :--- | :--- |
@@ -110,6 +110,10 @@ Summary: 18 finding(s) — critical=8, high=8, medium=2, low=0
 | `AF010` | **MEDIUM** | CWE-668 | MCP JSON | Wildcard interface bindings (`0.0.0.0` or `::`) exposing local MCP servers to the network. |
 | `AF011` | **HIGH** | CWE-269 | MCP JSON | Privileged execution (`sudo`, `doas`, `--privileged`, `--allow-all`, `--no-sandbox`, `autoApprove: ["*"]`). |
 | `AF012` | **HIGH** | CWE-74 | Rules & MCP JSON | Prompt-override and tool-poisoning phrases in English and Indonesian (e.g., "ignore previous instructions", "abaikan instruksi sebelumnya", "do not tell the user", "bypass safety checks"). |
+| `AF013` | **CRITICAL** | CWE-798 | Code, Config & `.env` | Hardcoded API tokens, PEM private keys, and DB connection URLs with embedded passwords (skips `.env.example` and `localhost` dev defaults). |
+| `AF014` | **HIGH** | CWE-829 | GitHub Actions | Mutable action refs (`@main`, `@master`, `@HEAD`, `@latest`) and inline `${{ github.event.* }}` / `${{ github.head_ref }}` script injection (allows safe `env:` mappings). |
+| `AF015` | **HIGH** | CWE-250 | Docker & Compose | Unpinned `FROM` tags (`:latest` or missing tag), `RUN curl\|wget ... \| sh`, `privileged: true`, `docker.sock` mounts, and `network_mode: host`. |
+| `AF016` | **MEDIUM** | CWE-295 | App Code & Shell | Disabled TLS verification (`verify=False`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `rejectUnauthorized: false`, `InsecureSkipVerify: true`, `curl -k`). |
 
 ---
 
@@ -140,7 +144,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install agent-fence
-        run: pip install git+https://github.com/haqyhere/agent-fence.git@v0.1.1
+        run: pip install git+https://github.com/haqyhere/agent-fence.git@v0.2.0
       - name: Run scan and write SARIF
         run: agent-fence scan . --format sarif --fail-on none -o agent-fence.sarif
       - name: Upload SARIF
@@ -163,7 +167,7 @@ Add `agent-fence` to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/haqyhere/agent-fence
-    rev: v0.1.1
+    rev: v0.2.0
     hooks:
       - id: agent-fence
 ```
@@ -205,9 +209,10 @@ src/agent_fence/
 ├── models.py       # Severity, Rule, Finding, and ScanResult dataclasses
 ├── scanner.py      # Orchestrator, central secret redaction, timing, filtering
 ├── rules/
-│   ├── __init__.py # Rule registry (AF001-AF012)
+│   ├── __init__.py   # Rule registry (AF001-AF016)
 │   ├── mcp_rules.py  # MCP/agent JSON detectors and secret masking
-│   └── text_rules.py # Unicode, exfiltration window, beacon, and override checks
+│   ├── text_rules.py # Unicode, exfiltration window, beacon, and override checks
+│   └── repo_rules.py # Repo secrets/keys/DB URLs, GitHub Actions, Docker, and TLS checks
 └── formatters/
     ├── text.py     # Terminal output
     ├── json_fmt.py # JSON output
