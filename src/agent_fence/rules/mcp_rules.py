@@ -88,7 +88,7 @@ def mask_secret(value: str) -> str:
     cleaned = value.strip()
     if len(cleaned) <= 8:
         return "****"
-    if len(cleaned) < 12:
+    if len(cleaned) < 20:
         return f"{cleaned[:2]}****{cleaned[-2:]}"
     return f"{cleaned[:4]}****{cleaned[-2:]}"
 
