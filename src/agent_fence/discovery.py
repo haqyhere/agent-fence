@@ -1,4 +1,4 @@
-"""Target file discovery for AI agent configs, MCP configs, and instruction files."""
+"""Target file discovery for AI agent configs, MCP servers, CI, Docker, and app code."""
 
 from __future__ import annotations
 
@@ -10,8 +10,17 @@ from pathlib import Path
 from typing import Literal
 
 from agent_fence.rules.mcp_rules import strip_jsonc_comments
+from agent_fence.rules.repo_rules import (
+    is_af013_target,
+    is_af016_target,
+    is_compose_path,
+    is_dockerfile_path,
+    is_workflow_path,
+)
 
-FileKind = Literal["mcp_config", "instruction"]
+FileKind = Literal["mcp_config", "instruction", "workflow", "docker", "repo_code"]
+
+MAX_REPO_FILE_BYTES: int = 2 * 1024 * 1024
 
 SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -25,6 +34,10 @@ SKIP_DIRS: frozenset[str] = frozenset(
         ".tox",
         ".mypy_cache",
         ".pytest_cache",
+        ".ruff_cache",
+        ".next",
+        ".nuxt",
+        "htmlcov",
         ".eggs",
     }
 )
@@ -137,9 +150,17 @@ def _in_instruction_dir(rel_parts: tuple[str, ...]) -> bool:
     return False
 
 
+def _within_size_limit(path: Path) -> bool:
+    try:
+        return path.stat().st_size <= MAX_REPO_FILE_BYTES
+    except OSError:
+        return False
+
+
 def classify_file(path: Path, rel_parts: tuple[str, ...]) -> FileKind | None:
     """Classify a file during directory traversal, or return None if irrelevant."""
     name_lower = path.name.lower()
+    rel_posix = "/".join(rel_parts)
 
     if name_lower.endswith(".json"):
         if name_lower in EXACT_MCP_FILENAMES or "mcp" in name_lower:
@@ -162,6 +183,15 @@ def classify_file(path: Path, rel_parts: tuple[str, ...]) -> FileKind | None:
     if _in_instruction_dir(rel_parts) and name_lower.endswith((".md", ".txt", ".mdc")):
         return "instruction"
 
+    if is_dockerfile_path(rel_posix) or is_compose_path(rel_posix):
+        return "docker" if _within_size_limit(path) else None
+
+    if is_workflow_path(rel_posix):
+        return "workflow" if _within_size_limit(path) else None
+
+    if is_af013_target(rel_posix) or is_af016_target(rel_posix):
+        return "repo_code" if _within_size_limit(path) else None
+
     return None
 
 
@@ -169,14 +199,18 @@ def discover_files(
     target: Path,
     exclude_globs: tuple[str, ...] = (),
 ) -> list[DiscoveredFile]:
-    """Discover scannable agent/MCP config and instruction files under `target`.
+    """Discover scannable agent/MCP, CI workflow, Docker, and app files under `target`.
 
     If `target` is a single file, it is always included regardless of filename.
     """
     resolved = target.resolve()
 
     if resolved.is_file():
-        kind: FileKind = "mcp_config" if resolved.suffix.lower() == ".json" else "instruction"
+        if resolved.suffix.lower() == ".json":
+            kind: FileKind = "mcp_config"
+        else:
+            classified = classify_file(resolved, target.parts)
+            kind = classified if classified is not None else "instruction"
         return [DiscoveredFile(path=resolved, relative_path=target.as_posix(), kind=kind)]
 
     discovered: list[DiscoveredFile] = []

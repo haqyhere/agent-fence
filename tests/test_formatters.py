@@ -140,9 +140,9 @@ class TestSarifFormatter(unittest.TestCase):
         self.assertIn("informationUri", driver)
 
         rules = driver["rules"]
-        self.assertEqual(len(rules), 12)
+        self.assertEqual(len(rules), 16)
         rule_ids = {r["id"] for r in rules}
-        self.assertEqual(rule_ids, {f"AF{i:03d}" for i in range(1, 13)})
+        self.assertEqual(rule_ids, {f"AF{i:03d}" for i in range(1, 17)})
         for r in rules:
             self.assertIn("shortDescription", r)
             self.assertIn("fullDescription", r)
