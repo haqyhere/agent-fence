@@ -171,16 +171,39 @@ def _is_placeholder(value: str) -> bool:
     return False
 
 
+WINDOWS_PATH_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def _looks_like_filesystem_path(value: str) -> bool:
+    """Return True if `value` looks like a local Unix, home, or Windows path."""
+    return value.startswith(("/", "./", "../", "~/", "~\\")) or bool(
+        WINDOWS_PATH_RE.match(value)
+    )
+
+
+def _has_embedded_url_password(value: str) -> bool:
+    """Return True if `value` contains a URL with a non-placeholder user:password@."""
+    match = URL_USERINFO_RE.search(value)
+    if not match:
+        return False
+    password = match.group(3)
+    return not _is_placeholder(password)
+
+
 def _detect_secret(key: str, value: str) -> tuple[bool, str]:
+    if _has_embedded_url_password(value):
+        return True, "embedded URL password"
     if _is_placeholder(value):
         return False, ""
     for pattern, label in SECRET_VALUE_PATTERNS:
         if pattern.search(value):
             return True, label
     if SENSITIVE_KEY_RE.search(key) and len(value.strip()) >= 12:
-        # Ignore file paths or URLs without embedded credentials
+        # Ignore local file paths or URLs without embedded credentials
         stripped = value.strip()
-        if not stripped.startswith(("/", "./", "../", "http://", "https://")):
+        if not _looks_like_filesystem_path(stripped) and not stripped.startswith(
+            ("http://", "https://")
+        ):
             return True, f"hardcoded value in sensitive key '{key}'"
     return False, ""
 
@@ -652,6 +675,28 @@ def _scan_mcp_server(
                     column=col,
                     message=f"Server '{server_name}' passes hardcoded {label} in args ({masked}).",
                     snippet=f'args: [..., "{masked}", ...]',
+                    remediation=af002.remediation,
+                )
+            )
+
+    for url_key in ("url", "serverUrl", "endpoint", "baseUrl", "sseUrl"):
+        url_val = cfg.get(url_key)
+        if isinstance(url_val, str) and _has_embedded_url_password(url_val):
+            line, col = _find_line(lines, (f'"{url_key}"',), start_line)
+            findings.append(
+                Finding(
+                    rule_id=af002.rule_id,
+                    title=af002.title,
+                    severity=af002.severity,
+                    cwe=af002.cwe,
+                    file_path=file_path,
+                    line=line,
+                    column=col,
+                    message=(
+                        f"Server '{server_name}' embeds hardcoded credentials in "
+                        f"'{url_key}' ({redact_secrets_in_text(url_val, detected_secrets)})."
+                    ),
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af002.remediation,
                 )
             )
