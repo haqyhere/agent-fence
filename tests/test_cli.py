@@ -41,11 +41,11 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("usage:", out.lower())
 
-    def test_rules_subcommand_lists_all_12_rules(self) -> None:
+    def test_rules_subcommand_lists_all_rules(self) -> None:
         code, out, err = _run_cli(["rules"])
         self.assertEqual(code, 0)
         self.assertEqual(err, "")
-        for i in range(1, 13):
+        for i in range(1, 17):
             self.assertIn(f"AF{i:03d}", out)
 
     def test_scan_clean_file_exits_0(self) -> None:

@@ -22,7 +22,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="agent-fence",
         description=(
             "Zero-dependency static security scanner for AI coding agent configs, "
-            "MCP servers, and instruction files."
+            "MCP servers, CI workflows, Docker, and application code."
         ),
     )
     parser.add_argument(
@@ -93,7 +93,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser(
         "rules",
-        help="List all built-in security rules (AF001-AF012).",
+        help="List all built-in security rules (AF001-AF016).",
     )
 
     return parser

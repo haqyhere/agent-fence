@@ -8,7 +8,8 @@ from pathlib import Path
 
 from agent_fence.discovery import discover_files
 from agent_fence.models import Finding, ScanResult
-from agent_fence.rules.mcp_rules import redact_secrets_in_text, scan_mcp_json
+from agent_fence.rules.mcp_rules import scan_mcp_json
+from agent_fence.rules.repo_rules import redact_repo_secrets_in_text, scan_repo_file
 from agent_fence.rules.text_rules import scan_text_file
 
 
@@ -39,15 +40,21 @@ def scan_path(
             file_findings, err = scan_mcp_json(item.relative_path, content)
             if err:
                 result.errors.append(err)
-        else:
+        elif item.kind == "instruction":
             file_findings = scan_text_file(item.relative_path, content)
+        else:
+            file_findings = scan_repo_file(
+                item.relative_path,
+                content,
+                kind=item.kind,
+            )
 
         for finding in file_findings:
             if finding.rule_id.upper() not in normalized_ignore:
                 safe_finding = replace(
                     finding,
-                    message=redact_secrets_in_text(finding.message),
-                    snippet=redact_secrets_in_text(finding.snippet),
+                    message=redact_repo_secrets_in_text(finding.message),
+                    snippet=redact_repo_secrets_in_text(finding.snippet),
                 )
                 all_findings.append(safe_finding)
 

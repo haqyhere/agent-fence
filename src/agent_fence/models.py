@@ -75,6 +75,7 @@ class Rule:
     description: str
     remediation: str
     tags: tuple[str, ...] = ()
+    precision: str = "high"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -85,6 +86,7 @@ class Rule:
             "description": self.description,
             "remediation": self.remediation,
             "tags": list(self.tags),
+            "precision": self.precision,
         }
 
 
