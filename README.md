@@ -188,7 +188,7 @@ agent-fence scan [path] [--format {text,json,markdown,sarif}]
 | `-o`, `--output` | stdout | Write report to a file instead of stdout. |
 | `-V`, `--version` | — | Print version and exit. |
 
-**Exit codes:** `0` = clean (or below `--fail-on`), `1` = findings met/exceeded `--fail-on`, `2` = invalid arguments or missing path.
+**Exit codes:** `0` = clean (or below `--fail-on`), `1` = findings met/exceeded `--fail-on`, `2` = invalid arguments, missing path, or scan/parse errors (unless `--fail-on none`).
 
 ---
 

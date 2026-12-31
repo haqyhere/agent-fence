@@ -174,6 +174,24 @@ class TestSarifFormatter(unittest.TestCase):
         levels = [r["level"] for r in doc["runs"][0]["results"]]
         self.assertEqual(levels, ["error", "error", "warning", "note"])
 
+    def test_sarif_includes_parse_errors_in_invocations(self) -> None:
+        """P1.2 (K-002): SARIF must record parse errors in invocations."""
+        res = ScanResult(
+            target=".",
+            files_scanned=["mcp.json"],
+            findings=[],
+            errors=["mcp.json: invalid JSON (Expecting value at line 1)"],
+        )
+        doc = json.loads(format_sarif(res))
+        run = doc["runs"][0]
+        self.assertIn("invocations", run)
+        inv = run["invocations"][0]
+        self.assertFalse(inv["executionSuccessful"])
+        notifications = inv["toolExecutionNotifications"]
+        self.assertEqual(len(notifications), 1)
+        self.assertEqual(notifications[0]["level"], "error")
+        self.assertIn("invalid JSON", notifications[0]["message"]["text"])
+
 
 class TestTextFormatterAndDispatch(unittest.TestCase):
     """Validate text formatter ANSI handling and format_result dispatch."""

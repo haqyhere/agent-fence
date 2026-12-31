@@ -30,7 +30,7 @@ def scan_path(
     for item in discovered:
         result.files_scanned.append(item.relative_path)
         try:
-            content = item.path.read_text(encoding="utf-8", errors="replace")
+            content = item.path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError as exc:
             result.errors.append(f"{item.relative_path}: unable to read file ({exc})")
             continue
