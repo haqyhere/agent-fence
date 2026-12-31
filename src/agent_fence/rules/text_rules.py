@@ -65,19 +65,41 @@ def _is_emoji_zwj(text: str, idx: int) -> bool:
     )
 
 
+SUBDIVISION_FLAG_RE = re.compile(
+    r"\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{2,6}\U000E007F"
+)
+
+
+def _subdivision_flag_tag_indices(text: str) -> set[int]:
+    """Return indices of tag characters belonging to valid Unicode subdivision flag emojis."""
+    if "\U0001F3F4" not in text:
+        return set()
+    indices: set[int] = set()
+    for match in SUBDIVISION_FLAG_RE.finditer(text):
+        indices.update(range(match.start() + 1, match.end()))
+    return indices
+
+
 def find_suspicious_unicode(
     text: str, *, allow_leading_bom: bool = True
 ) -> list[tuple[int, int, str]]:
     """Return list of `(column_1based, codepoint, category)` for hidden/bidi chars."""
+    if text.isascii():
+        return []
     hits: list[tuple[int, int, str]] = []
+    flag_tag_indices = _subdivision_flag_tag_indices(text)
     for idx, ch in enumerate(text):
         cp = ord(ch)
         if cp == 0xFEFF and allow_leading_bom and idx == 0:
             continue
         if cp == 0x200D and _is_emoji_zwj(text, idx):
             continue
+        if idx in flag_tag_indices:
+            continue
         if 0xE0000 <= cp <= 0xE007F:
             hits.append((idx + 1, cp, "unicode-tag"))
+        elif 0xE0100 <= cp <= 0xE01EF:
+            hits.append((idx + 1, cp, "variation-selector"))
         elif cp in BIDI_CODEPOINTS:
             hits.append((idx + 1, cp, "bidi-control"))
         elif cp in INVISIBLE_CODEPOINTS:
@@ -88,12 +110,14 @@ def find_suspicious_unicode(
 def _escape_invisible_for_snippet(line: str) -> str:
     """Render invisible/bidi characters visibly as U+XXXX escapes in snippets."""
     out: list[str] = []
+    flag_tag_indices = _subdivision_flag_tag_indices(line)
     for idx, ch in enumerate(line):
         cp = ord(ch)
-        if cp == 0x200D and _is_emoji_zwj(line, idx):
+        if (cp == 0x200D and _is_emoji_zwj(line, idx)) or idx in flag_tag_indices:
             out.append(ch)
         elif (
             0xE0000 <= cp <= 0xE007F
+            or 0xE0100 <= cp <= 0xE01EF
             or cp in BIDI_CODEPOINTS
             or cp in INVISIBLE_CODEPOINTS
         ):
