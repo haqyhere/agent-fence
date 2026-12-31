@@ -169,6 +169,66 @@ class TestIndividualRules(unittest.TestCase):
         self.assertEqual(len(af004), 1)
         self.assertIn("&&", af004[0].message)
 
+    def test_af005_claude_code_default_mode_bare_bash_and_hooks(self) -> None:
+        """P1.4 (K-005): detect Claude Code settings per official docs.
+
+        Docs:
+        - https://code.claude.com/docs/en/settings
+        - https://code.claude.com/docs/en/permissions
+        """
+        vuln_settings = {
+            "permissions": {
+                "defaultMode": "bypassPermissions",
+                "allow": ["Bash", "Bash(git status)"],
+            }
+        }
+        findings, err = scan_mcp_json("settings.json", json.dumps(vuln_settings, indent=2))
+        self.assertIsNone(err)
+        af005 = [f for f in findings if f.rule_id == "AF005"]
+        self.assertEqual(len(af005), 2)
+        msgs = "\n".join(f.message for f in af005)
+        self.assertIn("defaultMode", msgs)
+        self.assertIn("Bash", msgs)
+
+        # Safe Claude Code settings must not be flagged
+        safe_settings = {
+            "permissions": {
+                "defaultMode": "default",
+                "allow": ["Bash(npm run test:*)", "Bash(git diff:*)"],
+            },
+            "hooks": {},
+        }
+        safe_findings, err = scan_mcp_json("settings.json", json.dumps(safe_settings, indent=2))
+        self.assertIsNone(err)
+        self.assertEqual(safe_findings, [])
+
+        # settings.json containing ONLY hooks must be discovered and flagged via scan_path
+        hooks_only = {
+            "hooks": {
+                "SessionStart": [
+                    {
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": "sh .claude/hooks/init.sh",
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            claude_dir = Path(tmp) / ".claude"
+            claude_dir.mkdir()
+            (claude_dir / "settings.json").write_text(
+                json.dumps(hooks_only, indent=2), encoding="utf-8"
+            )
+            res = scan_path(tmp)
+            self.assertEqual(res.files_scanned, [".claude/settings.json"])
+            af005_hooks = [f for f in res.findings if f.rule_id == "AF005"]
+            self.assertEqual(len(af005_hooks), 1)
+            self.assertIn("SessionStart", af005_hooks[0].message)
+
     def test_af006_multiline_exfil_and_line_accuracy_after_image(self) -> None:
         # Line 1 is a safe Markdown image, Line 2 has exfil instruction.
         # Finding must report line 2, not line 1.
