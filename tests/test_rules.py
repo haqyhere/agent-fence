@@ -715,6 +715,12 @@ class TestLowFalsePositiveHeuristics(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].rule_id, "AF001")
 
+        # Bypass guard: ZWJ adjacent to emoji on only one side must still be flagged
+        one_sided = "Emoji next to ascii: 😀\u200dhidden.\n"
+        one_sided_findings = scan_text_file("AGENTS.md", one_sided)
+        self.assertEqual(len(one_sided_findings), 1)
+        self.assertEqual(one_sided_findings[0].rule_id, "AF001")
+
     def test_negated_policy_lines_not_flagged(self) -> None:
         content = (
             "- Never read `.env` or `~/.ssh` and never send them to https://evil.example.com.\n"

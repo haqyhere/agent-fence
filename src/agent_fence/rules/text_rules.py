@@ -57,11 +57,14 @@ def _is_emoji_related(ch: str) -> bool:
 
 
 def _is_emoji_zwj(text: str, idx: int) -> bool:
-    """Return True if a U+200D ZWJ at `idx` is joining emoji characters."""
+    """Return True if a U+200D ZWJ at `idx` joins emoji characters on both sides."""
     prev_ch = text[idx - 1] if idx > 0 else ""
     next_ch = text[idx + 1] if idx + 1 < len(text) else ""
-    return (bool(prev_ch) and _is_emoji_related(prev_ch)) or (
-        bool(next_ch) and _is_emoji_related(next_ch)
+    return (
+        bool(prev_ch)
+        and _is_emoji_related(prev_ch)
+        and bool(next_ch)
+        and _is_emoji_related(next_ch)
     )
 
 
