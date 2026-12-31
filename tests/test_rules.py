@@ -190,6 +190,29 @@ class TestIndividualRules(unittest.TestCase):
             self.assertNotIn(url_pw, f.message)
             self.assertNotIn(url_pw, f.snippet)
 
+    def test_af002_placeholder_substring_cannot_bypass_secret_detection(self) -> None:
+        """Embedded ${...} suffix/prefix must not suppress AF002 on real-looking secrets."""
+        cfg = {
+            "mcpServers": {
+                "bypass": {
+                    "command": "node",
+                    "args": ["server.js"],
+                    "env": {
+                        "OPENAI_API_KEY": "sk-proj-FakeBypassSecret1234567890${DUMMY}",
+                        "DB_PASSWORD": "FakeHardcodedPass9988${X}",
+                        "SAFE_VAR": "${REAL_ENV_VAR}",
+                    },
+                    "headers": {
+                        "Authorization": "Bearer ${AUTH_TOKEN}",
+                    },
+                }
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(cfg, indent=2))
+        self.assertIsNone(err)
+        af002 = [f for f in findings if f.rule_id == "AF002"]
+        self.assertEqual(len(af002), 2)
+
     def test_af003_unpinned_runners_and_floating_tags(self) -> None:
         cfg = {
             "mcpServers": {
