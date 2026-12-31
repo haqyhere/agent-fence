@@ -384,12 +384,26 @@ SENSITIVE_PATH_SUFFIXES: tuple[str, ...] = (
 )
 
 
+BROAD_HOME_DIR_RE = re.compile(
+    r"^(?:/home/[^/]+|/users/[^/]+|[a-z]:/users/[^/]+)$"
+)
+WINDOWS_DRIVE_ROOT_RE = re.compile(r"^[a-z]:/?\*?$")
+WINDOWS_SYSTEM_DIR_RE = re.compile(r"^[a-z]:/windows(?:/.*)?$")
+
+
 def _is_broad_or_sensitive_path(value: str) -> bool:
     v = value.strip()
     if not v or "://" in v:
         return False
-    low = v.lower().rstrip("/") if len(v) > 1 else v.lower()
-    if v in ("/", "/*") or low in BROAD_PATHS:
+    normalized = v.replace("\\", "/")
+    low = normalized.lower().rstrip("/") if len(normalized) > 1 else normalized.lower()
+    if normalized in ("/", "/*") or low in BROAD_PATHS:
+        return True
+    if (
+        BROAD_HOME_DIR_RE.match(low)
+        or WINDOWS_DRIVE_ROOT_RE.match(normalized.lower())
+        or WINDOWS_SYSTEM_DIR_RE.match(low)
+    ):
         return True
     if any(low.endswith(sfx) or f"{sfx}/" in low for sfx in SENSITIVE_PATH_SUFFIXES):
         return True
@@ -862,7 +876,9 @@ def _scan_mcp_server(
             path_candidates.extend(str(x) for x in vals)
     for candidate in path_candidates:
         if _is_broad_or_sensitive_path(candidate):
-            line, col = _find_line(lines, (f'"{candidate}"', '"args"'), start_line)
+            line, col = _find_line(
+                lines, (json.dumps(candidate), f'"{candidate}"', '"args"'), start_line
+            )
             findings.append(
                 Finding(
                     rule_id=af009.rule_id,
