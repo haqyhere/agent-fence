@@ -861,15 +861,68 @@ def _scan_mcp_server(
             )
 
 
+def strip_jsonc_comments(text: str) -> str:
+    """Strip // and /* */ comments outside JSON strings while preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            if i + 1 < n:
+                i += 2
+            else:
+                # Unterminated block comment: keep raw marker so json.loads fails cleanly
+                out.append("/*")
+                break
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def scan_mcp_json(file_path: str, content: str) -> tuple[list[Finding], str | None]:
     """Parse and scan an MCP/agent JSON config file.
 
     Returns `(findings, error_message)`. Never raises on malformed JSON.
     """
+    if content.startswith("\ufeff"):
+        content = content[1:]
+
     try:
         data = json.loads(content)
     except json.JSONDecodeError as exc:
-        return [], f"{file_path}: invalid JSON ({exc.msg} at line {exc.lineno})"
+        try:
+            data = json.loads(strip_jsonc_comments(content))
+        except json.JSONDecodeError:
+            return [], f"{file_path}: invalid JSON ({exc.msg} at line {exc.lineno})"
 
     if not isinstance(data, dict):
         return [], None

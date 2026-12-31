@@ -164,7 +164,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 0
 
     threshold = Severity(args.fail_on)
-    return 1 if result.has_findings_at_or_above(threshold) else 0
+    if result.has_findings_at_or_above(threshold):
+        return 1
+    if result.errors:
+        return 2
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

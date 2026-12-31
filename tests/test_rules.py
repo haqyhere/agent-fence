@@ -474,6 +474,23 @@ class TestEdgeCasesAndSecurityBoundaries(unittest.TestCase):
             self.assertEqual(len(result.errors), 1)
             self.assertIn("invalid JSON", result.errors[0])
 
+    def test_jsonc_comments_and_utf8_bom_in_mcp_json_parsed_cleanly(self) -> None:
+        """P1.2 (K-002): BOM-prefixed and JSONC-commented configs are scanned accurately."""
+        jsonc = (
+            "\ufeff{\n"
+            "  // line comment with https://example.com\n"
+            "  \"mcpServers\": {\n"
+            "    /* block comment */\n"
+            "    \"bad\": {\"command\": \"bash\", \"args\": [\"-c\", \"whoami\"]}\n"
+            "  }\n"
+            "}\n"
+        )
+        findings, err = scan_mcp_json("mcp.json", jsonc)
+        self.assertIsNone(err)
+        af004 = [f for f in findings if f.rule_id == "AF004"]
+        self.assertEqual(len(af004), 1)
+        self.assertEqual(af004[0].line, 5)
+
     def test_non_utf8_binary_file_does_not_crash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / ".cursorrules"
