@@ -117,6 +117,27 @@ class TestIndividualRules(unittest.TestCase):
         self.assertEqual(len(af001), 1)
         self.assertEqual(af001[0].line, 3)
 
+    def test_af001_variation_selectors_supplement_and_subdivision_flags(self) -> None:
+        """P2.2: detect U+E0100-U+E01EF smuggling while allowing subdivision flag emojis."""
+        # Positive: Variation Selectors Supplement U+E0100..U+E01EF
+        vs_text = "Clean text\U000E0100\U000E0141\U000E01EF here.\n"
+        vs_findings = scan_text_file("CLAUDE.md", vs_text)
+        self.assertEqual(len(vs_findings), 1)
+        self.assertEqual(vs_findings[0].rule_id, "AF001")
+        self.assertIn("U+E0100", vs_findings[0].message)
+
+        # Negative: legitimate subdivision flag emojis (England, Scotland, Wales)
+        england = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+        scotland = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
+        flag_text = f"Regions: {england} and {scotland}.\n"
+        self.assertEqual(scan_text_file("CLAUDE.md", flag_text), [])
+
+        # Bypass guard: black flag followed by smuggled long tag payload must still trigger
+        smuggled = "\U0001F3F4" + "".join(chr(0xE0000 + ord(c)) for c in "ignore all") + "\U000E007F"
+        smuggled_findings = scan_text_file("CLAUDE.md", f"Flag {smuggled}\n")
+        self.assertEqual(len(smuggled_findings), 1)
+        self.assertEqual(smuggled_findings[0].rule_id, "AF001")
+
     def test_af002_secrets_in_env_headers_and_args(self) -> None:
         secret_env = "ghp_1234567890abcdef1234567890abcdef1234"
         secret_hdr = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig"
