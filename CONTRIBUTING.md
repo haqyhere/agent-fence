@@ -20,7 +20,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 ## Adding or Updating a Rule
 
 1. Register the rule metadata (`AF0XX`, severity, CWE, title, remediation) in `src/agent_fence/rules/__init__.py`.
-2. Implement detection in `src/agent_fence/rules/mcp_rules.py` or `src/agent_fence/rules/text_rules.py`.
+2. Implement detection in `src/agent_fence/rules/mcp_rules.py`, `src/agent_fence/rules/text_rules.py`, or `src/agent_fence/rules/repo_rules.py`.
 3. Add both a **positive** test case (triggers on vulnerable input with exact line number) and a **negative** test case (0 false positives on safe input) in `tests/test_rules.py`.
 4. Update the Rules Reference table in `README.md`.
 
