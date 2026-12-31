@@ -34,7 +34,7 @@ def format_sarif(result: ScanResult) -> str:
                 "properties": {
                     "tags": ["security", rule.cwe, *rule.tags],
                     "security-severity": rule.severity.sarif_score,
-                    "precision": "high",
+                    "precision": rule.precision,
                 },
             }
         )

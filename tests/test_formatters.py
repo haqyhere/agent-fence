@@ -192,6 +192,16 @@ class TestSarifFormatter(unittest.TestCase):
         self.assertEqual(notifications[0]["level"], "error")
         self.assertIn("invalid JSON", notifications[0]["message"]["text"])
 
+    def test_sarif_heuristic_rules_report_medium_precision(self) -> None:
+        """Heuristic text rules (AF006, AF007, AF012) must report medium precision in SARIF."""
+        res = ScanResult(target=".")
+        doc = json.loads(format_sarif(res))
+        rules_by_id = {r["id"]: r for r in doc["runs"][0]["tool"]["driver"]["rules"]}
+        for heuristic_id in ("AF006", "AF007", "AF012"):
+            self.assertEqual(rules_by_id[heuristic_id]["properties"]["precision"], "medium")
+        for deterministic_id in ("AF001", "AF002", "AF003", "AF005", "AF008"):
+            self.assertEqual(rules_by_id[deterministic_id]["properties"]["precision"], "high")
+
 
 class TestTextFormatterAndDispatch(unittest.TestCase):
     """Validate text formatter ANSI handling and format_result dispatch."""
