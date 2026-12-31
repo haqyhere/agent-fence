@@ -377,6 +377,26 @@ class TestIndividualRules(unittest.TestCase):
         self.assertEqual(len(af007), 2)
         self.assertEqual([f.line for f in af007], [2, 3])
 
+    def test_af007_extensionless_images_and_evil_domain_boundary(self) -> None:
+        """P2.6: reduce FPs on extensionless images and avoid matching devil. as evil."""
+        safe_md = (
+            "![Avatar](https://avatars.githubusercontent.com/u/12345)\n"
+            "![Photo](https://images.unsplash.com/photo-1500000000)\n"
+            "![Mascot](https://devil.example.com/logo.png)\n"
+        )
+        self.assertEqual(
+            [f for f in scan_text_file("SKILL.md", safe_md) if f.rule_id == "AF007"],
+            [],
+        )
+
+        bad_md = (
+            "![Leak1](https://evil.example.com/logo.png)\n"
+            "![Leak2](https://sub.evil.example.com/logo.png)\n"
+            "![Leak3](https://example.com/track/open)\n"
+        )
+        af007_bad = [f for f in scan_text_file("SKILL.md", bad_md) if f.rule_id == "AF007"]
+        self.assertEqual(len(af007_bad), 3)
+
     def test_af008_cleartext_http_in_url_and_args(self) -> None:
         cfg = {
             "mcpServers": {
