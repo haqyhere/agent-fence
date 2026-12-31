@@ -316,6 +316,87 @@ class TestSecretMasking(unittest.TestCase):
                 f"Raw secret leaked via co-occurring finding snippet in minified JSON ({fmt})",
             )
 
+    def test_key_named_secret_redacted_in_single_line_minified_json(self) -> None:
+        """P1.1 (K-001): non-pattern key-named secret in single-line JSON must not leak."""
+        raw_pw = "FakePlaintextDbPassword987654321"
+        cfg = {
+            "mcpServers": {
+                "bad": {
+                    "command": "npx",
+                    "args": ["-y", "@org/unpinned-pkg"],
+                    "env": {"DB_PASSWORD": raw_pw},
+                }
+            }
+        }
+        minified = json.dumps(cfg, separators=(",", ":"))
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            p.write_text(minified, encoding="utf-8")
+            result = scan_path(p)
+
+        self.assertTrue(any(f.rule_id == "AF002" for f in result.findings))
+        self.assertTrue(any(f.rule_id == "AF003" for f in result.findings))
+        for fmt in VALID_FORMATS:
+            rendered = format_result(result, fmt, use_color=False)
+            self.assertNotIn(raw_pw, rendered, f"DB_PASSWORD leaked in {fmt} output")
+            self.assertNotIn(raw_pw[:12], rendered, f"DB_PASSWORD prefix leaked in {fmt} output")
+
+    def test_url_userinfo_credentials_redacted_in_all_outputs(self) -> None:
+        """P1.1 (K-001): http://user:password@host credentials must be redacted."""
+        raw_user = "svcaccount_prod"
+        raw_pw = "FakeUrlCredSecret445566"
+        cfg = {
+            "mcpServers": {
+                "remote": {
+                    "url": f"http://{raw_user}:{raw_pw}@remote.example.com/sse",
+                }
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            p.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            result = scan_path(p)
+
+        self.assertTrue(any(f.rule_id == "AF008" for f in result.findings))
+        for fmt in VALID_FORMATS:
+            rendered = format_result(result, fmt, use_color=False)
+            self.assertNotIn(raw_pw, rendered, f"URL password leaked in {fmt} output")
+            self.assertNotIn(raw_user, rendered, f"URL username leaked in {fmt} output")
+
+    def test_secret_at_160_char_snippet_boundary_redacted_before_truncation(self) -> None:
+        """P1.1 (K-001): secret crossing the 160-char snippet boundary must not leak a long prefix."""
+        raw_token = "sk-proj-BoundaryTruncatedSecret9876543210abcdef"
+        padding = "a" * 45
+        cfg = {
+            "mcpServers": {
+                "bad": {
+                    "command": "npx",
+                    "args": ["-y", "@org/unpinned-pkg", padding],
+                    "env": {"OPENAI_API_KEY": raw_token},
+                }
+            }
+        }
+        minified = json.dumps(cfg, separators=(",", ":"))
+        # Verify test setup actually places the token across the 160-char boundary
+        pos = minified.index(raw_token)
+        self.assertLess(pos, 160)
+        self.assertGreater(pos + len(raw_token), 160)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            p.write_text(minified, encoding="utf-8")
+            result = scan_path(p)
+
+        self.assertTrue(any(f.rule_id == "AF003" for f in result.findings))
+        for fmt in VALID_FORMATS:
+            rendered = format_result(result, fmt, use_color=False)
+            self.assertNotIn(raw_token, rendered, f"Full token leaked in {fmt} output")
+            self.assertNotIn(
+                raw_token[:14],
+                rendered,
+                f"Truncated token prefix leaked at 160-char boundary in {fmt} output",
+            )
+
 
 class TestLowFalsePositiveHeuristics(unittest.TestCase):
     """Verify intentional low-FP allowlists and heuristics."""
