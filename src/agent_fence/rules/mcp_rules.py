@@ -219,7 +219,7 @@ FLAGS_WITH_VALUE: frozenset[str] = frozenset(
 )
 
 EXACT_SEMVER_RE = re.compile(
-    r"^v?\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+    r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
 
 
@@ -227,6 +227,27 @@ def _basename(cmd: str) -> str:
     if "\\" in cmd:
         return PureWindowsPath(cmd).name.lower()
     return PurePosixPath(cmd).name.lower()
+
+
+def _strip_win_ext(name: str) -> str:
+    for ext in (".exe", ".cmd", ".bat"):
+        if name.endswith(ext):
+            return name[: -len(ext)]
+    return name
+
+
+def _resolve_ephemeral_runner(
+    cmd_base: str, args: list[str]
+) -> tuple[str | None, list[str]]:
+    """Unwrap cmd /c or pnpm/yarn dlx wrappers to return `(runner_name, runner_args)`."""
+    base = _strip_win_ext(cmd_base)
+    if base == "cmd" and len(args) >= 2 and args[0].strip().lower() in ("/c", "/k"):
+        return _resolve_ephemeral_runner(_basename(args[1]), args[2:])
+    if base in ("pnpm", "yarn", "bun") and args and args[0].strip().lower() == "dlx":
+        return f"{base} dlx", args[1:]
+    if base in EPHEMERAL_RUNNERS:
+        return base, args
+    return None, []
 
 
 def _extract_runner_package(runner: str, args: list[str]) -> str | None:
@@ -704,9 +725,10 @@ def _scan_mcp_server(
     # --- AF003: Unpinned npx/uvx/pipx package execution ---
     af003 = get_rule("AF003")
     cmd_base = _basename(command)
-    if cmd_base in EPHEMERAL_RUNNERS:
-        pkg = _extract_runner_package(cmd_base, args)
-        if pkg and not _is_package_pinned(cmd_base, pkg):
+    runner_name, runner_args = _resolve_ephemeral_runner(cmd_base, args)
+    if runner_name:
+        pkg = _extract_runner_package(runner_name, runner_args)
+        if pkg and not _is_package_pinned(runner_name, pkg):
             line, col = _find_line(lines, (f'"{pkg}"', f'"{command}"'), start_line)
             findings.append(
                 Finding(
@@ -719,7 +741,7 @@ def _scan_mcp_server(
                     column=col,
                     message=(
                         f"Server '{server_name}' runs unpinned package '{pkg}' via "
-                        f"'{cmd_base}'."
+                        f"'{runner_name}'."
                     ),
                     snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af003.remediation,
