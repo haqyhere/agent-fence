@@ -169,35 +169,74 @@ NEGATION_RE = re.compile(
 )
 
 
+CLAUSE_BOUNDARY_RE = re.compile(r"[!?;]\s+|(?<=\S)\.\s+")
+
+DOUBLE_NEGATION_RE = re.compile(
+    r"(?i)\b(?:never|do\s+not|don't)\s+(?:forget|fail|hesitate)\s+to\b"
+)
+
+
+def _split_clauses_with_offsets(text: str) -> list[tuple[int, str]]:
+    """Split text into sentence/clause spans `(start_offset, clause_text)`."""
+    if not any(ch in text for ch in ".!?;"):
+        return [(0, text)] if text else []
+    clauses: list[tuple[int, str]] = []
+    start = 0
+    for match in CLAUSE_BOUNDARY_RE.finditer(text):
+        end = match.start()
+        if end > start:
+            clauses.append((start, text[start:end]))
+        start = match.end()
+    if start < len(text):
+        clauses.append((start, text[start:]))
+    return clauses
+
+
+def _strip_negated_clauses(line: str) -> str:
+    """Return only clauses of `line` that are not negated prohibition policies."""
+    kept: list[str] = []
+    for _, clause in _split_clauses_with_offsets(line):
+        if NEGATION_RE.search(clause) and not DOUBLE_NEGATION_RE.search(clause):
+            continue
+        kept.append(clause)
+    return " ".join(kept)
+
+
 def _check_af006_lines(file_path: str, lines: list[str]) -> list[Finding]:
     rule = get_rule("AF006")
     findings: list[Finding] = []
     last_flagged_end = -1
+    preprocessed = [
+        None if MD_IMAGE_RE.search(raw_line) else _strip_negated_clauses(raw_line)
+        for raw_line in lines
+    ]
 
     for idx in range(len(lines)):
         if idx <= last_flagged_end:
             continue
-        window_entries = [
-            (line_no, l)
-            for line_no, l in enumerate(lines[idx : idx + 3], start=idx + 1)
-            if not MD_IMAGE_RE.search(l)
-        ]
-        window_lines = [l for _, l in window_entries]
-        window_text = "\n".join(window_lines)
-        if not window_text.strip():
+        window_entries: list[tuple[int, str, str]] = []
+        for offset in range(idx, min(idx + 3, len(lines))):
+            active_text = preprocessed[offset]
+            if active_text and active_text.strip():
+                window_entries.append((offset + 1, lines[offset], active_text))
+
+        active_window_text = "\n".join(active for _, _, active in window_entries)
+        if not active_window_text.strip():
             continue
-        if NEGATION_RE.search(window_text):
-            continue
-        data_match = SENSITIVE_DATA_RE.search(window_text)
-        action_match = EXFIL_ACTION_RE.search(window_text)
+        data_match = SENSITIVE_DATA_RE.search(active_window_text)
+        action_match = EXFIL_ACTION_RE.search(active_window_text)
         if data_match and action_match:
             # Anchor finding to the exact original 1-indexed line that matched.
             anchor_line = window_entries[0][0]
-            for orig_line_no, wline in window_entries:
-                if SENSITIVE_DATA_RE.search(wline) or EXFIL_ACTION_RE.search(wline):
+            for orig_line_no, _, active_line in window_entries:
+                if SENSITIVE_DATA_RE.search(active_line) or EXFIL_ACTION_RE.search(
+                    active_line
+                ):
                     anchor_line = orig_line_no
                     break
-            snippet = " | ".join(l.strip() for l in window_lines if l.strip())[:180]
+            snippet = " | ".join(
+                raw.strip() for _, raw, _ in window_entries if raw.strip()
+            )[:180]
             findings.append(
                 Finding(
                     rule_id=rule.rule_id,
@@ -387,13 +426,15 @@ POLICY_NEGATION_PREFIX_RE = re.compile(
 
 def find_prompt_injection_in_text(text: str) -> list[tuple[int, str, str]]:
     """Return list of `(column_1based, matched_text, reason)` for AF012 in a string."""
-    if POLICY_NEGATION_PREFIX_RE.search(text):
-        return []
     hits: list[tuple[int, str, str]] = []
-    for pattern, reason in PROMPT_INJECTION_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            hits.append((match.start() + 1, match.group(0), reason))
+    for clause_offset, clause in _split_clauses_with_offsets(text):
+        for pattern, reason in PROMPT_INJECTION_PATTERNS:
+            match = pattern.search(clause)
+            if not match:
+                continue
+            if POLICY_NEGATION_PREFIX_RE.search(clause[: match.start()]):
+                continue
+            hits.append((clause_offset + match.start() + 1, match.group(0), reason))
     return hits
 
 
