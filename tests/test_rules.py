@@ -568,6 +568,7 @@ class TestSecretMasking(unittest.TestCase):
     def test_mask_secret_helper(self) -> None:
         self.assertEqual(mask_secret("short"), "****")
         self.assertEqual(mask_secret("1234567890"), "12****90")
+        self.assertEqual(mask_secret("MyPass123456"), "My****56")
         self.assertEqual(mask_secret("sk-proj-fakeFixtureSecretKey9876543210abcdef"), "sk-p****ef")
 
     def test_raw_secret_absent_from_all_outputs(self) -> None:
