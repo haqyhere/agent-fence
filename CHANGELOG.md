@@ -4,6 +4,22 @@ All notable changes to `agent-fence` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Repository security rules (`AF013`–`AF016`) in `src/agent_fence/rules/repo_rules.py`:
+  - `AF013`: Hardcoded API tokens, PEM private keys, and non-placeholder database URL passwords across code, config, `.env`, and Dockerfiles (ignoring `.env.example` templates and `localhost` dev defaults).
+  - `AF014`: GitHub Actions mutable refs (`@main`, `@master`, `@HEAD`, `@latest`, `@dev`) and inline `${{ github.event.* }}` / `${{ github.head_ref }}` script injection (allowing safe `env:` handoffs and `if:` expressions).
+  - `AF015`: Unpinned Dockerfile `FROM` tags, `RUN curl|wget ... | sh` pipes, and Docker Compose `privileged: true`, `docker.sock` mounts, and `network_mode: host`.
+  - `AF016`: Language-scoped disabled TLS verification (`verify=False`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `rejectUnauthorized: false`, `InsecureSkipVerify: true`, `curl -k` / `--insecure`).
+- Discovery and scanning support for `.claude.json`, GitHub Actions workflows, Dockerfiles, Docker Compose files, `.env`, and application source files.
+- Per-rule SARIF `precision` metadata (`medium` for heuristic text rules `AF006`, `AF007`, `AF012`; `high` for deterministic rules).
+
+### Fixed
+- Prevent embedded `${...}` substrings from bypassing `AF002` placeholder checks.
+- Require emoji characters on both sides of `U+200D` ZWJ in `AF001`.
+- Tighten `mask_secret()` prefix length for 12–19 character secrets.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed

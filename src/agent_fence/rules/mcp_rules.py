@@ -88,7 +88,7 @@ def mask_secret(value: str) -> str:
     cleaned = value.strip()
     if len(cleaned) <= 8:
         return "****"
-    if len(cleaned) < 12:
+    if len(cleaned) < 20:
         return f"{cleaned[:2]}****{cleaned[-2:]}"
     return f"{cleaned[:4]}****{cleaned[-2:]}"
 
@@ -160,13 +160,18 @@ def _collect_detected_secrets(data: dict[str, Any]) -> set[str]:
     return secrets
 
 
+AUTH_PLACEHOLDER_RE = re.compile(
+    r"^(?:Bearer|Basic|Token)\s+"
+    r"(?:\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\}|<[^>]+>)$",
+    re.IGNORECASE,
+)
+
+
 def _is_placeholder(value: str) -> bool:
     v = value.strip()
     if not v:
         return True
-    if PLACEHOLDER_RE.match(v):
-        return True
-    if "${" in v and "}" in v:
+    if PLACEHOLDER_RE.match(v) or AUTH_PLACEHOLDER_RE.match(v):
         return True
     return False
 

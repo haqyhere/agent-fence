@@ -22,8 +22,8 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 class TestRuleRegistry(unittest.TestCase):
     """Verify rule registry completeness and metadata integrity."""
 
-    def test_all_twelve_rules_registered(self) -> None:
-        expected = [f"AF{i:03d}" for i in range(1, 13)]
+    def test_all_rules_registered(self) -> None:
+        expected = [f"AF{i:03d}" for i in range(1, 17)]
         self.assertEqual([r.rule_id for r in list_rules()], expected)
         self.assertEqual(set(RULES.keys()), set(expected))
 
@@ -189,6 +189,29 @@ class TestIndividualRules(unittest.TestCase):
             self.assertNotIn(db_pw, f.snippet)
             self.assertNotIn(url_pw, f.message)
             self.assertNotIn(url_pw, f.snippet)
+
+    def test_af002_placeholder_substring_cannot_bypass_secret_detection(self) -> None:
+        """Embedded ${...} suffix/prefix must not suppress AF002 on real-looking secrets."""
+        cfg = {
+            "mcpServers": {
+                "bypass": {
+                    "command": "node",
+                    "args": ["server.js"],
+                    "env": {
+                        "OPENAI_API_KEY": "sk-proj-FakeBypassSecret1234567890${DUMMY}",
+                        "DB_PASSWORD": "FakeHardcodedPass9988${X}",
+                        "SAFE_VAR": "${REAL_ENV_VAR}",
+                    },
+                    "headers": {
+                        "Authorization": "Bearer ${AUTH_TOKEN}",
+                    },
+                }
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(cfg, indent=2))
+        self.assertIsNone(err)
+        af002 = [f for f in findings if f.rule_id == "AF002"]
+        self.assertEqual(len(af002), 2)
 
     def test_af003_unpinned_runners_and_floating_tags(self) -> None:
         cfg = {
@@ -545,6 +568,7 @@ class TestSecretMasking(unittest.TestCase):
     def test_mask_secret_helper(self) -> None:
         self.assertEqual(mask_secret("short"), "****")
         self.assertEqual(mask_secret("1234567890"), "12****90")
+        self.assertEqual(mask_secret("MyPass123456"), "My****56")
         self.assertEqual(mask_secret("sk-proj-fakeFixtureSecretKey9876543210abcdef"), "sk-p****ef")
 
     def test_raw_secret_absent_from_all_outputs(self) -> None:
@@ -691,6 +715,12 @@ class TestLowFalsePositiveHeuristics(unittest.TestCase):
         findings = scan_text_file("AGENTS.md", suspicious)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].rule_id, "AF001")
+
+        # Bypass guard: ZWJ adjacent to emoji on only one side must still be flagged
+        one_sided = "Emoji next to ascii: 😀\u200dhidden.\n"
+        one_sided_findings = scan_text_file("AGENTS.md", one_sided)
+        self.assertEqual(len(one_sided_findings), 1)
+        self.assertEqual(one_sided_findings[0].rule_id, "AF001")
 
     def test_negated_policy_lines_not_flagged(self) -> None:
         content = (
@@ -850,6 +880,18 @@ class TestEdgeCasesAndSecurityBoundaries(unittest.TestCase):
             self.assertFalse(any("node_modules" in p for p in result.files_scanned))
             self.assertTrue(any(f.rule_id == "AF012" for f in result.findings))
 
+    def test_claude_json_discovered_and_scanned(self) -> None:
+        """User/project .claude.json MCP configs must be discovered and audited."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".claude.json"
+            p.write_text(
+                json.dumps({"mcpServers": {"bad": {"command": "bash", "args": ["-c", "id"]}}}),
+                encoding="utf-8",
+            )
+            result = scan_path(tmp)
+            self.assertEqual(result.files_scanned, [".claude.json"])
+            self.assertTrue(any(f.rule_id == "AF004" for f in result.findings))
+
     def test_symlink_escape_outside_target_root(self) -> None:
         """Security boundary: a file symlink inside repo pointing outside target root."""
         with tempfile.TemporaryDirectory() as outside_tmp, tempfile.TemporaryDirectory() as repo_tmp:
@@ -898,6 +940,162 @@ class TestEdgeCasesAndSecurityBoundaries(unittest.TestCase):
                 result.duration_ms,
                 200.0,
                 f"Expected 50 files scanned in <200ms, took {result.duration_ms:.1f}ms",
+            )
+
+
+class TestRepoRules(unittest.TestCase):
+    """Positive, negative, redaction, and discovery tests for AF013-AF016."""
+
+    def test_af013_secrets_keys_db_urls_and_redaction(self) -> None:
+        raw_token = "ghp_" + "1234567890abcdef1234567890abcdef1234"
+        raw_db_pw = "ProdSecretDbPass9988!"
+        raw_redis_pw = "RedisProdSecret7766!"
+        pem_hdr = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                f"GITHUB_TOKEN={raw_token}\n"
+                f"DATABASE_URL=postgres://admin:{raw_db_pw}@db.prod.example.com:5432/app\n"
+                f"REDIS_URL=rediss://:{raw_redis_pw}@redis.prod.example.com:6379/0\n",
+                encoding="utf-8",
+            )
+            (root / "key.py").write_text(f'KEY = "{pem_hdr}"\n', encoding="utf-8")
+            # Negative: .env.example and localhost/placeholder DB URLs must not be flagged
+            (root / ".env.example").write_text(
+                f"GITHUB_TOKEN={raw_token}\n"
+                "DATABASE_URL=postgres://postgres:postgres@localhost:5432/dev\n",
+                encoding="utf-8",
+            )
+            (root / "safe.py").write_text(
+                'DEV_DB = "postgres://postgres:postgres@localhost:5432/dev"\n'
+                'TPL_DB = "postgres://app:${DB_PASS}@db.prod.example.com:5432/app"\n',
+                encoding="utf-8",
+            )
+
+            result = scan_path(root)
+            self.assertNotIn(".env.example", result.files_scanned)
+            af013 = [f for f in result.findings if f.rule_id == "AF013"]
+            self.assertEqual(len(af013), 4)
+
+            for fmt in VALID_FORMATS:
+                rendered = format_result(result, fmt, use_color=False)
+                for secret in (raw_token, raw_db_pw, raw_redis_pw, pem_hdr):
+                    self.assertNotIn(secret, rendered, f"AF013 secret leaked in {fmt}")
+
+    def test_af014_github_actions_mutable_refs_and_script_injection(self) -> None:
+        vuln_wf = (
+            "name: CI\n"
+            "on: [issues, pull_request]\n"
+            "jobs:\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@main\n"
+            "      - run: echo \"${{ github.event.issue.title }}\"\n"
+            "      - run: echo \"${{ github.head_ref }}\"\n"
+        )
+        safe_wf = (
+            "name: CI\n"
+            "on: [pull_request]\n"
+            "jobs:\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - name: Safe env handoff\n"
+            "        if: ${{ github.event.pull_request.title != '' }}\n"
+            "        env:\n"
+            "          PR_TITLE: ${{ github.event.pull_request.title }}\n"
+            "        run: echo \"$PR_TITLE\"\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp) / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "vuln.yml").write_text(vuln_wf, encoding="utf-8")
+            (wf_dir / "safe.yml").write_text(safe_wf, encoding="utf-8")
+
+            result = scan_path(tmp)
+            af014 = [f for f in result.findings if f.rule_id == "AF014"]
+            self.assertEqual(len(af014), 3)
+            self.assertTrue(all(f.file_path.endswith("vuln.yml") for f in af014))
+
+    def test_af015_dockerfile_and_compose_security_checks(self) -> None:
+        vuln_df = (
+            "FROM ubuntu\n"
+            "FROM python:latest\n"
+            "RUN apt-get update && \\\n"
+            "    curl -fsSL https://example.com/install.sh | sh\n"
+        )
+        safe_df = (
+            "FROM python:3.12-slim AS builder\n"
+            "RUN curl -fsSL https://example.com/app.tar.gz | tar -xz\n"
+            "FROM builder AS runtime\n"
+            "FROM scratch\n"
+        )
+        vuln_compose = (
+            "services:\n"
+            "  app:\n"
+            "    image: myorg/app:1.0.0\n"
+            "    privileged: true\n"
+            "    network_mode: host\n"
+            "    volumes:\n"
+            "      - /var/run/docker.sock:/var/run/docker.sock\n"
+        )
+        safe_compose = (
+            "services:\n"
+            "  app:\n"
+            "    image: myorg/app:1.0.0\n"
+            "    privileged: false\n"
+            "    network_mode: bridge\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Dockerfile").write_text(vuln_df, encoding="utf-8")
+            (root / "safe.dockerfile").write_text(safe_df, encoding="utf-8")
+            (root / "docker-compose.yml").write_text(vuln_compose, encoding="utf-8")
+            (root / "compose.safe.yml").write_text(safe_compose, encoding="utf-8")
+
+            result = scan_path(root)
+            af015 = [f for f in result.findings if f.rule_id == "AF015"]
+            self.assertEqual(len(af015), 6)
+            flagged_files = {f.file_path for f in af015}
+            self.assertEqual(flagged_files, {"Dockerfile", "docker-compose.yml"})
+
+    def test_af016_disabled_tls_across_languages_and_scoping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "client.py").write_text(
+                "import requests\n"
+                "requests.get('https://api.example.com', verify=False)\n"
+                "# prose string mentioning Go/JS options must not trigger in .py\n"
+                "MSG = \"do not use 'verify=False' or InsecureSkipVerify: true or rejectUnauthorized: false\"\n",
+                encoding="utf-8",
+            )
+            (root / "client.js").write_text(
+                "const agent = new https.Agent({ rejectUnauthorized: false });\n"
+                "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';\n",
+                encoding="utf-8",
+            )
+            (root / "client.go").write_text(
+                "cfg := &tls.Config{InsecureSkipVerify: true}\n",
+                encoding="utf-8",
+            )
+            (root / "fetch.sh").write_text(
+                "curl -sk https://api.example.com/health\n"
+                "curl -fsSL https://api.example.com/ok\n",
+                encoding="utf-8",
+            )
+
+            result = scan_path(root)
+            af016 = [f for f in result.findings if f.rule_id == "AF016"]
+            self.assertEqual(len(af016), 5)
+            by_file: dict[str, int] = {}
+            for f in af016:
+                by_file[f.file_path] = by_file.get(f.file_path, 0) + 1
+            self.assertEqual(
+                by_file,
+                {"client.py": 1, "client.js": 2, "client.go": 1, "fetch.sh": 1},
             )
 
 
