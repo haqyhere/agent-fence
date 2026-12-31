@@ -426,6 +426,45 @@ class TestIndividualRules(unittest.TestCase):
         af009 = [f for f in findings if f.rule_id == "AF009"]
         self.assertEqual(len(af009), 4)
 
+    def test_af009_user_home_directories_and_windows_backslash_paths(self) -> None:
+        """P2.7 (K-006): detect /home/<user>, /Users/<user>, and Windows backslash paths."""
+        vuln_cfg = {
+            "mcpServers": {
+                "fs-broad": {
+                    "command": "node",
+                    "args": [
+                        "server.js",
+                        "/home/alice",
+                        "/Users/alice",
+                        "C:\\Users\\alice",
+                        "C:\\Users\\alice\\.ssh",
+                        "D:\\",
+                    ],
+                }
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(vuln_cfg, indent=2))
+        self.assertIsNone(err)
+        af009 = [f for f in findings if f.rule_id == "AF009"]
+        self.assertEqual(len(af009), 5)
+
+        safe_cfg = {
+            "mcpServers": {
+                "fs-scoped": {
+                    "command": "node",
+                    "args": [
+                        "server.js",
+                        "/home/alice/projects/myapp",
+                        "/Users/alice/workspace/myapp",
+                        "C:\\Users\\alice\\projects\\myapp",
+                    ],
+                }
+            }
+        }
+        safe_findings, err = scan_mcp_json("mcp.json", json.dumps(safe_cfg, indent=2))
+        self.assertIsNone(err)
+        self.assertEqual([f for f in safe_findings if f.rule_id == "AF009"], [])
+
     def test_af010_wildcard_bind_in_env_and_ipv6(self) -> None:
         cfg = {
             "mcpServers": {
