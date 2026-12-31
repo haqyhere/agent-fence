@@ -880,6 +880,18 @@ class TestEdgeCasesAndSecurityBoundaries(unittest.TestCase):
             self.assertFalse(any("node_modules" in p for p in result.files_scanned))
             self.assertTrue(any(f.rule_id == "AF012" for f in result.findings))
 
+    def test_claude_json_discovered_and_scanned(self) -> None:
+        """User/project .claude.json MCP configs must be discovered and audited."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / ".claude.json"
+            p.write_text(
+                json.dumps({"mcpServers": {"bad": {"command": "bash", "args": ["-c", "id"]}}}),
+                encoding="utf-8",
+            )
+            result = scan_path(tmp)
+            self.assertEqual(result.files_scanned, [".claude.json"])
+            self.assertTrue(any(f.rule_id == "AF004" for f in result.findings))
+
     def test_symlink_escape_outside_target_root(self) -> None:
         """Security boundary: a file symlink inside repo pointing outside target root."""
         with tempfile.TemporaryDirectory() as outside_tmp, tempfile.TemporaryDirectory() as repo_tmp:

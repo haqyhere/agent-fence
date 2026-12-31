@@ -33,6 +33,7 @@ EXACT_MCP_FILENAMES: frozenset[str] = frozenset(
     {
         "mcp.json",
         ".mcp.json",
+        ".claude.json",
         "mcp_config.json",
         "mcpservers.json",
         "claude_desktop_config.json",
