@@ -224,8 +224,10 @@ def _check_af006_lines(file_path: str, lines: list[str]) -> list[Finding]:
         if not active_window_text.strip():
             continue
         data_match = SENSITIVE_DATA_RE.search(active_window_text)
+        if not data_match:
+            continue
         action_match = EXFIL_ACTION_RE.search(active_window_text)
-        if data_match and action_match:
+        if action_match:
             # Anchor finding to the exact original 1-indexed line that matched.
             anchor_line = window_entries[0][0]
             for orig_line_no, _, active_line in window_entries:
