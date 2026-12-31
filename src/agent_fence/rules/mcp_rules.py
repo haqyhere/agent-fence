@@ -305,6 +305,17 @@ SHELL_BINARIES: frozenset[str] = frozenset(
 
 SHELL_METACHAR_RE = re.compile(r"(&&|\|\||[;|`]|\$\(|>\s*[^\s])")
 
+CONN_STRING_RE = re.compile(
+    r"^\s*[A-Za-z][A-Za-z0-9 _.-]*=[^;|`&<>]+(?:\s*;\s*[A-Za-z][A-Za-z0-9 _.-]*=[^;|`&<>]+)+\s*;?\s*$"
+)
+
+
+def _looks_like_connection_string(arg: str) -> bool:
+    """Return True if `arg` is a semicolon-delimited Key=Value connection string."""
+    if "$(" in arg:
+        return False
+    return bool(CONN_STRING_RE.match(arg))
+
 
 # --- AF005: Dangerous auto-approve / sandbox bypass ---
 
@@ -751,7 +762,7 @@ def _scan_mcp_server(
     # --- AF004: Shell execution or metacharacters ---
     af004 = get_rule("AF004")
     shell_flagged = False
-    if cmd_base in SHELL_BINARIES:
+    if _strip_win_ext(cmd_base) in SHELL_BINARIES:
         line, col = _find_line(lines, (f'"{command}"', '"command"'), start_line)
         findings.append(
             Finding(
@@ -776,6 +787,8 @@ def _scan_mcp_server(
         for arg in args:
             meta = SHELL_METACHAR_RE.search(arg)
             if meta:
+                if meta.group(0) == ";" and _looks_like_connection_string(arg):
+                    continue
                 line, col = _find_line(lines, (arg[:30], '"args"'), start_line)
                 findings.append(
                     Finding(

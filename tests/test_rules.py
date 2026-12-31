@@ -245,6 +245,39 @@ class TestIndividualRules(unittest.TestCase):
         self.assertEqual(len(af004), 1)
         self.assertIn("&&", af004[0].message)
 
+    def test_af004_windows_shells_and_connection_string_semicolons(self) -> None:
+        """P2.5 (K-006): detect powershell.exe/bash.exe; ignore ';' in DB connection strings."""
+        vuln_cfg = {
+            "mcpServers": {
+                "ps-exe": {"command": "powershell.exe", "args": ["-Command", "Get-Date"]},
+                "bash-exe": {
+                    "command": "C:\\Program Files\\Git\\bin\\bash.exe",
+                    "args": ["-c", "id"],
+                },
+                "semi-cmd": {"command": "node", "args": ["srv.js", "ok; whoami"]},
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(vuln_cfg, indent=2))
+        self.assertIsNone(err)
+        af004 = [f for f in findings if f.rule_id == "AF004"]
+        self.assertEqual(len(af004), 3)
+
+        safe_cfg = {
+            "mcpServers": {
+                "mssql": {
+                    "command": "dotnet",
+                    "args": ["mcp.dll", "--conn", "Server=db.internal;Database=app;Encrypt=true"],
+                },
+                "pg-dsn": {
+                    "command": "node",
+                    "args": ["server.js", "Host=localhost;Port=5432;Database=mydb"],
+                },
+            }
+        }
+        safe_findings, err = scan_mcp_json("mcp.json", json.dumps(safe_cfg, indent=2))
+        self.assertIsNone(err)
+        self.assertEqual([f for f in safe_findings if f.rule_id == "AF004"], [])
+
     def test_af005_claude_code_default_mode_bare_bash_and_hooks(self) -> None:
         """P1.4 (K-005): detect Claude Code settings per official docs.
 
