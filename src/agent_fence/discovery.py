@@ -85,6 +85,7 @@ AGENT_JSON_KEYS: frozenset[str] = frozenset(
         "sandbox",
         "sandboxMode",
         "allowedTools",
+        "hooks",
     }
 )
 

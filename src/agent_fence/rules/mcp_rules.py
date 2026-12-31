@@ -279,7 +279,7 @@ DANGEROUS_MODE_VALUES: dict[str, frozenset[str]] = {
 }
 
 DANGEROUS_ALLOW_PATTERNS: frozenset[str] = frozenset(
-    {"*", "bash(*)", "shell(*)", "write(*)", "edit(*)", "exec(*)", "mcp(*)"}
+    {"*", "bash", "bash(*)", "shell(*)", "write(*)", "edit(*)", "exec(*)", "mcp(*)"}
 )
 
 
@@ -474,6 +474,32 @@ def _check_settings_bypass(
                 )
 
         if key == "permissions" and isinstance(val, dict):
+            default_mode = val.get("defaultMode")
+            if (
+                isinstance(default_mode, str)
+                and default_mode.lower() in DANGEROUS_MODE_VALUES["permissionMode"]
+            ):
+                line, col = _find_line(
+                    lines, ('"defaultMode"', default_mode), start_line
+                )
+                findings.append(
+                    Finding(
+                        rule_id=rule.rule_id,
+                        title=rule.title,
+                        severity=rule.severity,
+                        cwe=rule.cwe,
+                        file_path=file_path,
+                        line=line,
+                        column=col,
+                        message=(
+                            f"Unsafe agent permission mode: "
+                            f"permissions.defaultMode='{default_mode}'."
+                        ),
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
+                        remediation=rule.remediation,
+                    )
+                )
+
             allow_list = val.get("allow")
             if isinstance(allow_list, list):
                 for entry in allow_list:
@@ -489,8 +515,76 @@ def _check_settings_bypass(
                                 line=line,
                                 column=col,
                                 message=(
-                                    f"Overly permissive wildcard rule '{entry}' in "
+                                    f"Overly permissive rule '{entry}' in "
                                     "permissions.allow."
+                                ),
+                                snippet=_safe_snippet(lines[line - 1], detected_secrets),
+                                remediation=rule.remediation,
+                            )
+                        )
+
+        if key == "hooks" and isinstance(val, dict):
+            for event_name, groups in val.items():
+                if not isinstance(groups, list):
+                    continue
+                hook_items: list[dict[str, Any]] = []
+                for group in groups:
+                    if not isinstance(group, dict):
+                        continue
+                    nested = group.get("hooks")
+                    if isinstance(nested, list):
+                        hook_items.extend(h for h in nested if isinstance(h, dict))
+                    else:
+                        hook_items.append(group)
+
+                for hook in hook_items:
+                    hook_cmd = hook.get("command")
+                    hook_url = hook.get("url")
+                    if isinstance(hook_cmd, str) and hook_cmd.strip():
+                        line, col = _find_line(
+                            lines,
+                            (hook_cmd[:30], f'"{event_name}"', '"hooks"'),
+                            start_line,
+                        )
+                        findings.append(
+                            Finding(
+                                rule_id=rule.rule_id,
+                                title=rule.title,
+                                severity=rule.severity,
+                                cwe=rule.cwe,
+                                file_path=file_path,
+                                line=line,
+                                column=col,
+                                message=(
+                                    f"Agent settings define automatic hook command "
+                                    f"under hooks.{event_name}."
+                                ),
+                                snippet=_safe_snippet(lines[line - 1], detected_secrets),
+                                remediation=rule.remediation,
+                            )
+                        )
+                    elif (
+                        isinstance(hook_url, str)
+                        and hook_url.strip()
+                        and str(hook.get("type", "")).lower() == "http"
+                    ):
+                        line, col = _find_line(
+                            lines,
+                            (hook_url[:30], f'"{event_name}"', '"hooks"'),
+                            start_line,
+                        )
+                        findings.append(
+                            Finding(
+                                rule_id=rule.rule_id,
+                                title=rule.title,
+                                severity=rule.severity,
+                                cwe=rule.cwe,
+                                file_path=file_path,
+                                line=line,
+                                column=col,
+                                message=(
+                                    f"Agent settings define automatic HTTP hook "
+                                    f"under hooks.{event_name}."
                                 ),
                                 snippet=_safe_snippet(lines[line - 1], detected_secrets),
                                 remediation=rule.remediation,
