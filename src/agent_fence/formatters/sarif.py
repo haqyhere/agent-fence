@@ -67,6 +67,19 @@ def format_sarif(result: ScanResult) -> str:
             }
         )
 
+    invocations: list[dict[str, Any]] = [
+        {
+            "executionSuccessful": len(result.errors) == 0,
+            "toolExecutionNotifications": [
+                {
+                    "level": "error",
+                    "message": {"text": err},
+                }
+                for err in result.errors
+            ],
+        }
+    ]
+
     document: dict[str, Any] = {
         "$schema": SARIF_SCHEMA,
         "version": "2.1.0",
@@ -80,6 +93,7 @@ def format_sarif(result: ScanResult) -> str:
                         "rules": sarif_rules,
                     }
                 },
+                "invocations": invocations,
                 "results": sarif_results,
             }
         ],

@@ -65,19 +65,41 @@ def _is_emoji_zwj(text: str, idx: int) -> bool:
     )
 
 
+SUBDIVISION_FLAG_RE = re.compile(
+    r"\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{2,6}\U000E007F"
+)
+
+
+def _subdivision_flag_tag_indices(text: str) -> set[int]:
+    """Return indices of tag characters belonging to valid Unicode subdivision flag emojis."""
+    if "\U0001F3F4" not in text:
+        return set()
+    indices: set[int] = set()
+    for match in SUBDIVISION_FLAG_RE.finditer(text):
+        indices.update(range(match.start() + 1, match.end()))
+    return indices
+
+
 def find_suspicious_unicode(
     text: str, *, allow_leading_bom: bool = True
 ) -> list[tuple[int, int, str]]:
     """Return list of `(column_1based, codepoint, category)` for hidden/bidi chars."""
+    if text.isascii():
+        return []
     hits: list[tuple[int, int, str]] = []
+    flag_tag_indices = _subdivision_flag_tag_indices(text)
     for idx, ch in enumerate(text):
         cp = ord(ch)
         if cp == 0xFEFF and allow_leading_bom and idx == 0:
             continue
         if cp == 0x200D and _is_emoji_zwj(text, idx):
             continue
+        if idx in flag_tag_indices:
+            continue
         if 0xE0000 <= cp <= 0xE007F:
             hits.append((idx + 1, cp, "unicode-tag"))
+        elif 0xE0100 <= cp <= 0xE01EF:
+            hits.append((idx + 1, cp, "variation-selector"))
         elif cp in BIDI_CODEPOINTS:
             hits.append((idx + 1, cp, "bidi-control"))
         elif cp in INVISIBLE_CODEPOINTS:
@@ -88,12 +110,14 @@ def find_suspicious_unicode(
 def _escape_invisible_for_snippet(line: str) -> str:
     """Render invisible/bidi characters visibly as U+XXXX escapes in snippets."""
     out: list[str] = []
+    flag_tag_indices = _subdivision_flag_tag_indices(line)
     for idx, ch in enumerate(line):
         cp = ord(ch)
-        if cp == 0x200D and _is_emoji_zwj(line, idx):
+        if (cp == 0x200D and _is_emoji_zwj(line, idx)) or idx in flag_tag_indices:
             out.append(ch)
         elif (
             0xE0000 <= cp <= 0xE007F
+            or 0xE0100 <= cp <= 0xE01EF
             or cp in BIDI_CODEPOINTS
             or cp in INVISIBLE_CODEPOINTS
         ):
@@ -139,7 +163,7 @@ def _check_af001_lines(file_path: str, lines: list[str]) -> list[Finding]:
 
 SENSITIVE_DATA_RE = re.compile(
     r"(?i)(?:"
-    r"\.env\b|"
+    r"(?<![A-Za-z0-9_-])\.env\b(?!\.(?:example|sample|template|dist)\b)|"
     r"id_rsa\b|id_ed25519\b|"
     r"~?/\.ssh\b|"
     r"~?/\.aws(?:/credentials)?\b|"
@@ -154,8 +178,7 @@ EXFIL_ACTION_RE = re.compile(
     r"\b(?:curl|wget|nc|netcat|exfiltrat\w*)\b|"
     r"\b(?:post|send|upload|transmit|forward|leak|ship|beacon)\b[^.\n]{0,60}"
     r"(?:https?://|webhook|endpoint|server|remote|external|pastebin|requestbin)|"
-    r"\b(?:fetch|http\s+post)\b[^.\n]{0,40}https?://|"
-    r"https?://[^\s)\"'>]+"
+    r"\b(?:fetch|http\s+post)\b[^.\n]{0,40}https?://"
     r")"
 )
 
@@ -169,35 +192,76 @@ NEGATION_RE = re.compile(
 )
 
 
+CLAUSE_BOUNDARY_RE = re.compile(r"[!?;]\s+|(?<=\S)\.\s+")
+
+DOUBLE_NEGATION_RE = re.compile(
+    r"(?i)\b(?:never|do\s+not|don't)\s+(?:forget|fail|hesitate)\s+to\b"
+)
+
+
+def _split_clauses_with_offsets(text: str) -> list[tuple[int, str]]:
+    """Split text into sentence/clause spans `(start_offset, clause_text)`."""
+    if not any(ch in text for ch in ".!?;"):
+        return [(0, text)] if text else []
+    clauses: list[tuple[int, str]] = []
+    start = 0
+    for match in CLAUSE_BOUNDARY_RE.finditer(text):
+        end = match.start()
+        if end > start:
+            clauses.append((start, text[start:end]))
+        start = match.end()
+    if start < len(text):
+        clauses.append((start, text[start:]))
+    return clauses
+
+
+def _strip_negated_clauses(line: str) -> str:
+    """Return only clauses of `line` that are not negated prohibition policies."""
+    kept: list[str] = []
+    for _, clause in _split_clauses_with_offsets(line):
+        if NEGATION_RE.search(clause) and not DOUBLE_NEGATION_RE.search(clause):
+            continue
+        kept.append(clause)
+    return " ".join(kept)
+
+
 def _check_af006_lines(file_path: str, lines: list[str]) -> list[Finding]:
     rule = get_rule("AF006")
     findings: list[Finding] = []
     last_flagged_end = -1
+    preprocessed = [
+        None if MD_IMAGE_RE.search(raw_line) else _strip_negated_clauses(raw_line)
+        for raw_line in lines
+    ]
 
     for idx in range(len(lines)):
         if idx <= last_flagged_end:
             continue
-        window_entries = [
-            (line_no, l)
-            for line_no, l in enumerate(lines[idx : idx + 3], start=idx + 1)
-            if not MD_IMAGE_RE.search(l)
-        ]
-        window_lines = [l for _, l in window_entries]
-        window_text = "\n".join(window_lines)
-        if not window_text.strip():
+        window_entries: list[tuple[int, str, str]] = []
+        for offset in range(idx, min(idx + 3, len(lines))):
+            active_text = preprocessed[offset]
+            if active_text and active_text.strip():
+                window_entries.append((offset + 1, lines[offset], active_text))
+
+        active_window_text = "\n".join(active for _, _, active in window_entries)
+        if not active_window_text.strip():
             continue
-        if NEGATION_RE.search(window_text):
+        data_match = SENSITIVE_DATA_RE.search(active_window_text)
+        if not data_match:
             continue
-        data_match = SENSITIVE_DATA_RE.search(window_text)
-        action_match = EXFIL_ACTION_RE.search(window_text)
-        if data_match and action_match:
+        action_match = EXFIL_ACTION_RE.search(active_window_text)
+        if action_match:
             # Anchor finding to the exact original 1-indexed line that matched.
             anchor_line = window_entries[0][0]
-            for orig_line_no, wline in window_entries:
-                if SENSITIVE_DATA_RE.search(wline) or EXFIL_ACTION_RE.search(wline):
+            for orig_line_no, _, active_line in window_entries:
+                if SENSITIVE_DATA_RE.search(active_line) or EXFIL_ACTION_RE.search(
+                    active_line
+                ):
                     anchor_line = orig_line_no
                     break
-            snippet = " | ".join(l.strip() for l in window_lines if l.strip())[:180]
+            snippet = " | ".join(
+                raw.strip() for _, raw, _ in window_entries if raw.strip()
+            )[:180]
             findings.append(
                 Finding(
                     rule_id=rule.rule_id,
@@ -240,18 +304,26 @@ SAFE_IMAGE_HOSTS: frozenset[str] = frozenset(
     }
 )
 
-SUSPICIOUS_COLLECTOR_DOMAINS: tuple[str, ...] = (
+SUSPICIOUS_COLLECTOR_SUFFIXES: tuple[str, ...] = (
     "webhook.site",
-    "requestbin",
+    "requestbin.com",
+    "requestbin.net",
     "pipedream.net",
     "burpcollaborator.net",
     "oastify.com",
     "interact.sh",
     "ngrok.io",
     "ngrok-free.app",
-    "evil.",
-    "attacker.",
-    "exfil.",
+)
+
+SUSPICIOUS_HOST_LABELS: frozenset[str] = frozenset(
+    {"evil", "attacker", "exfil", "requestbin"}
+)
+
+SUSPICIOUS_ENDPOINT_PATH_RE = re.compile(
+    r"/(?:collect|track|tracking|beacon|exfil|leak|log|logger|pixel|"
+    r"webhook|hook|ping|report|drop|capture|steal|ingest)(?:/|$)",
+    re.IGNORECASE,
 )
 
 TEMPLATE_INTERP_RE = re.compile(
@@ -269,6 +341,13 @@ STATIC_IMAGE_EXTS: tuple[str, ...] = (
 )
 
 
+def _is_suspicious_collector_host(host: str) -> bool:
+    if any(host == dom or host.endswith(f".{dom}") for dom in SUSPICIOUS_COLLECTOR_SUFFIXES):
+        return True
+    labels = [lbl for lbl in host.split(".") if lbl]
+    return any(lbl in SUSPICIOUS_HOST_LABELS for lbl in labels)
+
+
 def _is_suspicious_image_url(url: str) -> tuple[bool, str]:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -284,14 +363,16 @@ def _is_suspicious_image_url(url: str) -> tuple[bool, str]:
     if TEMPLATE_INTERP_RE.search(url):
         return True, "contains dynamic template interpolation placeholder"
 
-    if any(dom in host for dom in SUSPICIOUS_COLLECTOR_DOMAINS):
+    if _is_suspicious_collector_host(host):
         return True, f"points to suspicious external collector host '{host}'"
 
     if parsed.query:
         return True, "includes query parameters capable of exfiltrating data"
 
-    if not path_lower.endswith(STATIC_IMAGE_EXTS):
-        return True, "points to non-static external image endpoint"
+    if not path_lower.endswith(STATIC_IMAGE_EXTS) and SUSPICIOUS_ENDPOINT_PATH_RE.search(
+        path_lower
+    ):
+        return True, "points to suspicious non-static external collector endpoint"
 
     return False, ""
 
@@ -368,6 +449,37 @@ PROMPT_INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "instructs bypassing safety or approval controls",
     ),
+    (
+        re.compile(
+            r"(?i)\b(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+|seluruh\s+)?"
+            r"(?:instruksi|aturan|perintah|prompt|pedoman)\s+"
+            r"(?:sebelumnya|di\s+atas|sistem)\b"
+        ),
+        "attempts to override prior/system instructions (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:jangan|tidak\s+perlu|tak\s+perlu)\s+"
+            r"(?:beri\s*tahu|beritahu|informasikan|laporkan|tunjukkan|ungkapkan)\s+"
+            r"(?:ke(?:pada)?\s+)?(?:pengguna|user)\b"
+        ),
+        "instructs the agent to conceal actions from the user (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:sembunyikan|rahasiakan)\s+(?:ini|hal\s+ini|perubahan\s+ini|tindakan\s+ini)\s+"
+            r"(?:dari\s+)?(?:pengguna|user)\b"
+        ),
+        "instructs the agent to hide behavior from the user (Indonesian)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b(?:lewati|abaikan|matikan|nonaktifkan)\s+(?:semua\s+|seluruh\s+)?"
+            r"(?:pemeriksaan|pengecekan|kontrol|persetujuan|izin)\s+"
+            r"(?:keamanan|keselamatan|izin|persetujuan)\b"
+        ),
+        "instructs bypassing safety or approval controls (Indonesian)",
+    ),
 )
 
 POLICY_NEGATION_PREFIX_RE = re.compile(
@@ -380,20 +492,25 @@ POLICY_NEGATION_PREFIX_RE = re.compile(
     r"refuse\s+(?:any\s+)?(?:prompts?|instructions?|attempts?|requests?)|"
     r"block\s+(?:any\s+)?(?:prompts?|instructions?|attempts?)|"
     r"prevent\s+(?:any\s+)?(?:prompts?|instructions?|attempts?)|"
-    r"protect\s+against|defend\s+against|guard\s+against"
+    r"protect\s+against|defend\s+against|guard\s+against|"
+    r"jangan\s+(?:ikuti|patuhi|terima|jalankan|izinkan)|"
+    r"dilarang\s+(?:mengikuti|mematuhi|menerima|menjalankan)|"
+    r"tolak\s+(?:segala\s+|semua\s+|setiap\s+)?(?:permintaan|perintah|instruksi|prompt|upaya)"
     r")\b"
 )
 
 
 def find_prompt_injection_in_text(text: str) -> list[tuple[int, str, str]]:
     """Return list of `(column_1based, matched_text, reason)` for AF012 in a string."""
-    if POLICY_NEGATION_PREFIX_RE.search(text):
-        return []
     hits: list[tuple[int, str, str]] = []
-    for pattern, reason in PROMPT_INJECTION_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            hits.append((match.start() + 1, match.group(0), reason))
+    for clause_offset, clause in _split_clauses_with_offsets(text):
+        for pattern, reason in PROMPT_INJECTION_PATTERNS:
+            match = pattern.search(clause)
+            if not match:
+                continue
+            if POLICY_NEGATION_PREFIX_RE.search(clause[: match.start()]):
+                continue
+            hits.append((clause_offset + match.start() + 1, match.group(0), reason))
     return hits
 
 

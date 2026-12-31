@@ -186,6 +186,31 @@ class TestCLI(unittest.TestCase):
             parsed = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(parsed["version"], "2.1.0")
 
+    def test_malformed_json_exits_nonzero_unless_fail_on_none(self) -> None:
+        """P1.2 (K-002): parse errors must fail closed unless --fail-on none."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            p.write_text('{"mcpServers": {"broken": {', encoding="utf-8")
+
+            code_default, _, _ = _run_cli(["scan", str(p), "--no-color"])
+            self.assertNotEqual(code_default, 0)
+
+            code_none, _, _ = _run_cli(["scan", str(p), "--fail-on", "none", "--no-color"])
+            self.assertEqual(code_none, 0)
+
+    def test_bom_prefixed_mcp_json_is_scanned(self) -> None:
+        """P1.2 (K-002): UTF-8 BOM-prefixed mcp.json must be parsed and scanned."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            payload = {"mcpServers": {"bad": {"command": "bash", "args": ["-c", "id"]}}}
+            p.write_bytes(b"\xef\xbb\xbf" + json.dumps(payload).encode("utf-8"))
+
+            code, out, _ = _run_cli(["scan", str(p), "--format", "json"])
+            self.assertEqual(code, 1)
+            data = json.loads(out)
+            self.assertEqual(data["errors"], [])
+            self.assertTrue(any(f["rule_id"] == "AF004" for f in data["findings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

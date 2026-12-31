@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from agent_fence.rules.mcp_rules import strip_jsonc_comments
+
 FileKind = Literal["mcp_config", "instruction"]
 
 SKIP_DIRS: frozenset[str] = frozenset(
@@ -83,6 +85,7 @@ AGENT_JSON_KEYS: frozenset[str] = frozenset(
         "sandbox",
         "sandboxMode",
         "allowedTools",
+        "hooks",
     }
 )
 
@@ -108,8 +111,11 @@ def _json_looks_like_agent_config(path: Path) -> bool:
     try:
         if path.stat().st_size > 2 * 1024 * 1024:
             return False
-        raw = path.read_text(encoding="utf-8", errors="replace")
-        data = json.loads(raw)
+        raw = path.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = json.loads(strip_jsonc_comments(raw))
     except (OSError, ValueError):
         # If it is explicitly named *mcp*.json or *settings*.json and malformed,
         # still return True so scanner can record a graceful parse error.
