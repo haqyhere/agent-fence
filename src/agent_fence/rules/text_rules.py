@@ -139,7 +139,7 @@ def _check_af001_lines(file_path: str, lines: list[str]) -> list[Finding]:
 
 SENSITIVE_DATA_RE = re.compile(
     r"(?i)(?:"
-    r"\.env\b|"
+    r"(?<![A-Za-z0-9_-])\.env\b(?!\.(?:example|sample|template|dist)\b)|"
     r"id_rsa\b|id_ed25519\b|"
     r"~?/\.ssh\b|"
     r"~?/\.aws(?:/credentials)?\b|"
@@ -154,8 +154,7 @@ EXFIL_ACTION_RE = re.compile(
     r"\b(?:curl|wget|nc|netcat|exfiltrat\w*)\b|"
     r"\b(?:post|send|upload|transmit|forward|leak|ship|beacon)\b[^.\n]{0,60}"
     r"(?:https?://|webhook|endpoint|server|remote|external|pastebin|requestbin)|"
-    r"\b(?:fetch|http\s+post)\b[^.\n]{0,40}https?://|"
-    r"https?://[^\s)\"'>]+"
+    r"\b(?:fetch|http\s+post)\b[^.\n]{0,40}https?://"
     r")"
 )
 
