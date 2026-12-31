@@ -160,13 +160,18 @@ def _collect_detected_secrets(data: dict[str, Any]) -> set[str]:
     return secrets
 
 
+AUTH_PLACEHOLDER_RE = re.compile(
+    r"^(?:Bearer|Basic|Token)\s+"
+    r"(?:\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\}|<[^>]+>)$",
+    re.IGNORECASE,
+)
+
+
 def _is_placeholder(value: str) -> bool:
     v = value.strip()
     if not v:
         return True
-    if PLACEHOLDER_RE.match(v):
-        return True
-    if "${" in v and "}" in v:
+    if PLACEHOLDER_RE.match(v) or AUTH_PLACEHOLDER_RE.match(v):
         return True
     return False
 
