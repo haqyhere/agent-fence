@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import urlparse
@@ -77,6 +78,11 @@ PLACEHOLDER_RE = re.compile(
 )
 
 
+URL_USERINFO_RE = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@\"'`<>]+):([^/\s@\"'`<>]+)@"
+)
+
+
 def mask_secret(value: str) -> str:
     """Mask a secret value so raw credentials are never emitted in output."""
     cleaned = value.strip()
@@ -87,12 +93,71 @@ def mask_secret(value: str) -> str:
     return f"{cleaned[:4]}****{cleaned[-2:]}"
 
 
-def redact_secrets_in_text(text: str) -> str:
-    """Redact any known secret token patterns embedded inside arbitrary text."""
+def redact_secrets_in_text(
+    text: str,
+    extra_secrets: Collection[str] = (),
+) -> str:
+    """Redact detected secret values, URL userinfo credentials, and known token patterns."""
     redacted = text
+    if extra_secrets:
+        for secret in sorted(set(extra_secrets), key=len, reverse=True):
+            if not secret:
+                continue
+            masked = mask_secret(secret)
+            if secret in redacted:
+                redacted = redacted.replace(secret, masked)
+            escaped = json.dumps(secret)[1:-1]
+            if escaped != secret and escaped in redacted:
+                redacted = redacted.replace(escaped, masked)
+
+    def _mask_url_userinfo(match: re.Match[str]) -> str:
+        scheme = match.group(1)
+        password = match.group(3)
+        if _is_placeholder(password):
+            return match.group(0)
+        return f"{scheme}****:****@"
+
+    redacted = URL_USERINFO_RE.sub(_mask_url_userinfo, redacted)
     for pattern, _ in SECRET_VALUE_PATTERNS:
         redacted = pattern.sub(lambda m: mask_secret(m.group(0)), redacted)
     return redacted
+
+
+def _safe_snippet(
+    text: str,
+    extra_secrets: Collection[str] = (),
+    limit: int = 160,
+) -> str:
+    """Redact secrets from `text` before truncating to `limit` characters."""
+    return redact_secrets_in_text(text.strip(), extra_secrets)[:limit]
+
+
+def _collect_detected_secrets(data: dict[str, Any]) -> set[str]:
+    """Collect all secret values detected in MCP server configs for pre-truncation redaction."""
+    secrets: set[str] = set()
+    for servers_key in ("mcpServers", "mcp_servers", "servers"):
+        servers = data.get(servers_key)
+        if not isinstance(servers, dict):
+            continue
+        for server_cfg in servers.values():
+            if not isinstance(server_cfg, dict):
+                continue
+            for mapping_key in ("env", "headers"):
+                mapping = server_cfg.get(mapping_key)
+                if isinstance(mapping, dict):
+                    for k, v in mapping.items():
+                        if isinstance(v, str):
+                            is_secret, _ = _detect_secret(str(k), v)
+                            if is_secret:
+                                secrets.add(v)
+            raw_args = server_cfg.get("args")
+            if isinstance(raw_args, list):
+                for arg in raw_args:
+                    arg_str = str(arg)
+                    is_secret, _ = _detect_secret("", arg_str)
+                    if is_secret:
+                        secrets.add(arg_str)
+    return secrets
 
 
 def _is_placeholder(value: str) -> bool:
@@ -306,16 +371,17 @@ def _check_json_unicode(
     obj: Any,
     lines: list[str],
     findings: list[Finding],
+    detected_secrets: Collection[str] = (),
 ) -> None:
     """AF001 across all string values in JSON."""
     rule = get_rule("AF001")
     if isinstance(obj, dict):
         for k, v in obj.items():
-            _check_json_unicode(file_path, k, lines, findings)
-            _check_json_unicode(file_path, v, lines, findings)
+            _check_json_unicode(file_path, k, lines, findings, detected_secrets)
+            _check_json_unicode(file_path, v, lines, findings, detected_secrets)
     elif isinstance(obj, list):
         for item in obj:
-            _check_json_unicode(file_path, item, lines, findings)
+            _check_json_unicode(file_path, item, lines, findings, detected_secrets)
     elif isinstance(obj, str):
         hits = find_suspicious_unicode(obj, allow_leading_bom=False)
         if hits:
@@ -334,7 +400,7 @@ def _check_json_unicode(
                         f"Detected {len(hits)} hidden/directional Unicode character(s) "
                         f"in JSON string: {sample_cps}."
                     ),
-                    snippet=json.dumps(obj)[:120],
+                    snippet=_safe_snippet(json.dumps(obj), detected_secrets, limit=120),
                     remediation=rule.remediation,
                 )
             )
@@ -346,6 +412,7 @@ def _check_settings_bypass(
     lines: list[str],
     findings: list[Finding],
     start_line: int = 1,
+    detected_secrets: Collection[str] = (),
 ) -> None:
     """AF005: Dangerous auto-approve or sandbox bypass settings."""
     rule = get_rule("AF005")
@@ -365,7 +432,7 @@ def _check_settings_bypass(
                         line=line,
                         column=col,
                         message=f"Unsafe agent setting: {reason} ({key}={val}).",
-                        snippet=lines[line - 1].strip()[:160],
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
                         remediation=rule.remediation,
                     )
                 )
@@ -383,7 +450,7 @@ def _check_settings_bypass(
                         line=line,
                         column=col,
                         message=f"Unsafe agent mode: {key}='{val}'.",
-                        snippet=lines[line - 1].strip()[:160],
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
                         remediation=rule.remediation,
                     )
                 )
@@ -401,7 +468,7 @@ def _check_settings_bypass(
                         line=line,
                         column=col,
                         message=f"Wildcard tool approval '*' configured in '{key}'.",
-                        snippet=lines[line - 1].strip()[:160],
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
                         remediation=rule.remediation,
                     )
                 )
@@ -425,7 +492,7 @@ def _check_settings_bypass(
                                     f"Overly permissive wildcard rule '{entry}' in "
                                     "permissions.allow."
                                 ),
-                                snippet=lines[line - 1].strip()[:160],
+                                snippet=_safe_snippet(lines[line - 1], detected_secrets),
                                 remediation=rule.remediation,
                             )
                         )
@@ -437,6 +504,7 @@ def _scan_mcp_server(
     cfg: dict[str, Any],
     lines: list[str],
     findings: list[Finding],
+    detected_secrets: Collection[str] = (),
 ) -> None:
     """Scan a single MCP server entry for AF002, AF003, AF004, AF008, AF009, AF010, AF011, AF012."""
     start_line = _find_server_start_line(lines, server_name)
@@ -514,7 +582,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' runs unpinned package '{pkg}' via "
                         f"'{cmd_base}'."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af003.remediation,
                 )
             )
@@ -537,7 +605,7 @@ def _scan_mcp_server(
                     f"Server '{server_name}' invokes shell interpreter '{command}' "
                     "directly."
                 ),
-                snippet=lines[line - 1].strip()[:160],
+                snippet=_safe_snippet(lines[line - 1], detected_secrets),
                 remediation=af004.remediation,
             )
         )
@@ -561,7 +629,7 @@ def _scan_mcp_server(
                             f"Server '{server_name}' argument contains shell "
                             f"metacharacter '{meta.group(0)}'."
                         ),
-                        snippet=lines[line - 1].strip()[:160],
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
                         remediation=af004.remediation,
                     )
                 )
@@ -586,7 +654,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' uses cleartext HTTP endpoint "
                         f"'{url_val}'."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af008.remediation,
                 )
             )
@@ -606,7 +674,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' passes cleartext HTTP URL '{arg}' "
                         "in args."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af008.remediation,
                 )
             )
@@ -634,7 +702,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' exposes overly broad or sensitive "
                         f"filesystem path '{candidate}'."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af009.remediation,
                 )
             )
@@ -658,7 +726,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' binds to all network interfaces "
                         f"('{arg}')."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af010.remediation,
                 )
             )
@@ -683,7 +751,7 @@ def _scan_mcp_server(
                             f"Server '{server_name}' binds to all network interfaces "
                             f"via env.{k}='{v}'."
                         ),
-                        snippet=lines[line - 1].strip()[:160],
+                        snippet=_safe_snippet(lines[line - 1], detected_secrets),
                         remediation=af010.remediation,
                     )
                 )
@@ -706,7 +774,7 @@ def _scan_mcp_server(
                     f"Server '{server_name}' runs with elevated privilege wrapper "
                     f"'{command}'."
                 ),
-                snippet=lines[line - 1].strip()[:160],
+                snippet=_safe_snippet(lines[line - 1], detected_secrets),
                 remediation=af011.remediation,
             )
         )
@@ -727,7 +795,7 @@ def _scan_mcp_server(
                     message=(
                         f"Server '{server_name}' uses overly privileged flag '{arg}'."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af011.remediation,
                 )
             )
@@ -751,7 +819,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' enables unrestricted tool approval "
                         f"via '{approve_key}'."
                     ),
-                    snippet=lines[line - 1].strip()[:160],
+                    snippet=_safe_snippet(lines[line - 1], detected_secrets),
                     remediation=af011.remediation,
                 )
             )
@@ -787,7 +855,7 @@ def _scan_mcp_server(
                         f"Server '{server_name}' {field_name} contains prompt injection "
                         f"({reason}): '{matched}'."
                     ),
-                    snippet=text_val.strip()[:160],
+                    snippet=_safe_snippet(text_val, detected_secrets),
                     remediation=af012.remediation,
                 )
             )
@@ -808,12 +876,15 @@ def scan_mcp_json(file_path: str, content: str) -> tuple[list[Finding], str | No
 
     lines = content.splitlines()
     findings: list[Finding] = []
+    detected_secrets = _collect_detected_secrets(data)
 
     # AF001 across all strings
-    _check_json_unicode(file_path, data, lines, findings)
+    _check_json_unicode(file_path, data, lines, findings, detected_secrets)
 
     # AF005 on top-level agent settings
-    _check_settings_bypass(file_path, data, lines, findings, start_line=1)
+    _check_settings_bypass(
+        file_path, data, lines, findings, start_line=1, detected_secrets=detected_secrets
+    )
 
     # Scan MCP server blocks (supports mcpServers, mcp_servers, servers)
     for servers_key in ("mcpServers", "mcp_servers", "servers"):
@@ -822,7 +893,27 @@ def scan_mcp_json(file_path: str, content: str) -> tuple[list[Finding], str | No
             for server_name, server_cfg in servers.items():
                 if isinstance(server_cfg, dict):
                     _scan_mcp_server(
-                        file_path, str(server_name), server_cfg, lines, findings
+                        file_path,
+                        str(server_name),
+                        server_cfg,
+                        lines,
+                        findings,
+                        detected_secrets,
                     )
 
-    return findings, None
+    redacted_findings = [
+        Finding(
+            rule_id=f.rule_id,
+            title=f.title,
+            severity=f.severity,
+            cwe=f.cwe,
+            file_path=f.file_path,
+            line=f.line,
+            column=f.column,
+            message=redact_secrets_in_text(f.message, detected_secrets),
+            snippet=redact_secrets_in_text(f.snippet, detected_secrets),
+            remediation=f.remediation,
+        )
+        for f in findings
+    ]
+    return redacted_findings, None
