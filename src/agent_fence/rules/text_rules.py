@@ -304,18 +304,26 @@ SAFE_IMAGE_HOSTS: frozenset[str] = frozenset(
     }
 )
 
-SUSPICIOUS_COLLECTOR_DOMAINS: tuple[str, ...] = (
+SUSPICIOUS_COLLECTOR_SUFFIXES: tuple[str, ...] = (
     "webhook.site",
-    "requestbin",
+    "requestbin.com",
+    "requestbin.net",
     "pipedream.net",
     "burpcollaborator.net",
     "oastify.com",
     "interact.sh",
     "ngrok.io",
     "ngrok-free.app",
-    "evil.",
-    "attacker.",
-    "exfil.",
+)
+
+SUSPICIOUS_HOST_LABELS: frozenset[str] = frozenset(
+    {"evil", "attacker", "exfil", "requestbin"}
+)
+
+SUSPICIOUS_ENDPOINT_PATH_RE = re.compile(
+    r"/(?:collect|track|tracking|beacon|exfil|leak|log|logger|pixel|"
+    r"webhook|hook|ping|report|drop|capture|steal|ingest)(?:/|$)",
+    re.IGNORECASE,
 )
 
 TEMPLATE_INTERP_RE = re.compile(
@@ -333,6 +341,13 @@ STATIC_IMAGE_EXTS: tuple[str, ...] = (
 )
 
 
+def _is_suspicious_collector_host(host: str) -> bool:
+    if any(host == dom or host.endswith(f".{dom}") for dom in SUSPICIOUS_COLLECTOR_SUFFIXES):
+        return True
+    labels = [lbl for lbl in host.split(".") if lbl]
+    return any(lbl in SUSPICIOUS_HOST_LABELS for lbl in labels)
+
+
 def _is_suspicious_image_url(url: str) -> tuple[bool, str]:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
@@ -348,14 +363,16 @@ def _is_suspicious_image_url(url: str) -> tuple[bool, str]:
     if TEMPLATE_INTERP_RE.search(url):
         return True, "contains dynamic template interpolation placeholder"
 
-    if any(dom in host for dom in SUSPICIOUS_COLLECTOR_DOMAINS):
+    if _is_suspicious_collector_host(host):
         return True, f"points to suspicious external collector host '{host}'"
 
     if parsed.query:
         return True, "includes query parameters capable of exfiltrating data"
 
-    if not path_lower.endswith(STATIC_IMAGE_EXTS):
-        return True, "points to non-static external image endpoint"
+    if not path_lower.endswith(STATIC_IMAGE_EXTS) and SUSPICIOUS_ENDPOINT_PATH_RE.search(
+        path_lower
+    ):
+        return True, "points to suspicious non-static external collector endpoint"
 
     return False, ""
 
