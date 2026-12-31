@@ -161,6 +161,35 @@ class TestIndividualRules(unittest.TestCase):
                 self.assertNotIn(raw, f.message)
                 self.assertNotIn(raw, f.snippet)
 
+    def test_af002_database_url_server_url_credentials_and_path_exclusions(self) -> None:
+        """P2.3: detect embedded credentials in DATABASE_URL/url; ignore ~/ and Windows paths."""
+        db_pw = "FakeDbSecret987654"
+        url_pw = "FakeUrlSecret123456"
+        cfg = {
+            "mcpServers": {
+                "db-srv": {
+                    "command": "node",
+                    "args": ["server.js"],
+                    "url": f"https://svcuser:{url_pw}@mcp.example.com/sse",
+                    "env": {
+                        "DATABASE_URL": f"postgres://appuser:{db_pw}@db.example.com:5432/app",
+                        "SSH_KEY_PATH": "~/.ssh/id_ed25519",
+                        "API_KEY_FILE": "C:\\Users\\dev\\secrets\\api_key.txt",
+                        "SAFE_DB_URL": "postgres://appuser:${DB_PASS}@db.example.com:5432/app",
+                    },
+                }
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(cfg, indent=2))
+        self.assertIsNone(err)
+        af002 = [f for f in findings if f.rule_id == "AF002"]
+        self.assertEqual(len(af002), 2)
+        for f in af002:
+            self.assertNotIn(db_pw, f.message)
+            self.assertNotIn(db_pw, f.snippet)
+            self.assertNotIn(url_pw, f.message)
+            self.assertNotIn(url_pw, f.snippet)
+
     def test_af003_unpinned_runners_and_floating_tags(self) -> None:
         cfg = {
             "mcpServers": {
