@@ -204,6 +204,32 @@ class TestIndividualRules(unittest.TestCase):
         af003 = [f for f in findings if f.rule_id == "AF003"]
         self.assertEqual(len(af003), 4)
 
+    def test_af003_dlx_windows_runners_cmd_wrapper_and_minor_only_tag(self) -> None:
+        """P2.4 (K-006): detect pnpm/yarn dlx, npx.cmd, cmd /c npx, and pkg@1.2."""
+        vuln_cfg = {
+            "mcpServers": {
+                "pnpm-dlx": {"command": "pnpm", "args": ["dlx", "@org/mcp-tool"]},
+                "yarn-dlx": {"command": "yarn", "args": ["dlx", "some-mcp-pkg"]},
+                "npx-cmd": {"command": "npx.cmd", "args": ["-y", "mcp-tool"]},
+                "cmd-npx": {"command": "cmd", "args": ["/c", "npx", "-y", "@org/mcp-tool"]},
+                "minor-only": {"command": "npx", "args": ["-y", "mcp-tool@1.2"]},
+            }
+        }
+        findings, err = scan_mcp_json("mcp.json", json.dumps(vuln_cfg, indent=2))
+        self.assertIsNone(err)
+        af003 = [f for f in findings if f.rule_id == "AF003"]
+        self.assertEqual(len(af003), 5)
+
+        safe_cfg = {
+            "mcpServers": {
+                "pnpm-pinned": {"command": "pnpm", "args": ["dlx", "@org/mcp-tool@1.2.3"]},
+                "npx-cmd-pinned": {"command": "npx.cmd", "args": ["-y", "mcp-tool@1.2.3"]},
+            }
+        }
+        safe_findings, err = scan_mcp_json("mcp.json", json.dumps(safe_cfg, indent=2))
+        self.assertIsNone(err)
+        self.assertEqual([f for f in safe_findings if f.rule_id == "AF003"], [])
+
     def test_af004_shell_metacharacters_without_shell_binary(self) -> None:
         cfg = {
             "mcpServers": {
